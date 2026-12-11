@@ -1,4 +1,4 @@
-# Elysia with Bun runtime
+# Gurukul Backend v0.0.1
 
 ## Getting Started
 To get started with this template, simply paste this command into your terminal:
