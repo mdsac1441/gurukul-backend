@@ -79,9 +79,16 @@ run:
 # --- Dockerized DB (Optional) ---
 postgres-docker:
 	@echo "Running PostgreSQL container..."
-	docker-compose -f docker-compose/services/docker-compose-postgres.yml up -d
+	docker compose -f docker-compose/services/docker-compose-postgres.yml up -d
 
-	
+postgres-redis:
+	@echo "Running Redis container..."
+	docker compose -f docker-compose/services/docker-compose-redis.yml up -d
+
+email-queue-start:
+	@echo "Running email queue..."
+	bun run src/libs/emailQueue/index.ts	
+
 # --- Clean ---
 clean:
 	@rm -rf node_modules dist 

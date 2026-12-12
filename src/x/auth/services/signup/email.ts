@@ -1,8 +1,7 @@
 // import  UserRepository  from "../../repositories"
-import { generateOTP, hashPassword, generateReferralCode, generateRandomNickname, validatePassword, generateUID } from "../../../../libs"
-import ReferralRepository from "../../../referral/repositories";
+import { generateOTP, hashPassword, generateReferralCode, generateRandomNickname, validatePassword } from "../../../../libs"
 import UserRepository from "../../../user/repositories";
-import { handleReferralForSignup, sendEmailVerificationToken } from "../../helpers";
+import { sendEmailVerificationToken } from "../../helpers";
 import { returnAuthTokens } from "../../helpers/returnAuthTokens";
 import AuthRepository from "../../repositories";
 import { SignupWithEmail } from "../../types/signup";
@@ -10,7 +9,7 @@ import { SignupWithEmail } from "../../types/signup";
 
 
 export const signupWithEmailService = async (userData: SignupWithEmail) => {
-    let { email, password, referralCode,consent } = userData;
+    let { email, password, referralCode, consent } = userData;
 
     email = email?.trim().toLowerCase();
     if (!email) {
@@ -40,14 +39,13 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
 
     /// Create the user in database
-    const newAuth = await AuthRepository.create({ ...userData,consentAt: new Date(), password: hashedPassword });
+    const newAuth = await AuthRepository.create({ ...userData, consentAt: new Date(), password: hashedPassword });
     if (!newAuth) throw new Error('Signup failed, please try again later.')
 
     const nickname = generateRandomNickname();
-
     const newUser = await UserRepository.create({
-        uid: generateUID(newAuth.id),
         authId: newAuth.id,
+        referralCode: generateReferralCode(newAuth.id),
         nickName: nickname,
         marketingConsent: consent,
         acceptedTermsAt: new Date(),
@@ -56,19 +54,7 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
     if (!newUser) throw new Error('Signup failed, please try again later.');
 
-    /// generate referral code and save it.
-    const code =  generateReferralCode(newUser.id);
-    const newReferralCode = await ReferralRepository.createCode({userId: newUser.id, code: code  })
-
-    if (!newReferralCode) throw new Error('Signup failed, please try again later.');
-
-
-    try {
-        if (referralCode) await handleReferralForSignup(referralCode, newUser.id);
-    } catch (error) {
-        console.error("Error handling referral signup:", error);
-    }
-
+    /// TO-DO: For referal handler call should be here
 
     if (process.env.MFX_VERIFY_EMAIL_STATUS === "true") {
         await sendEmailVerificationToken(newAuth.id, newAuth.email);

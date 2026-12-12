@@ -14,6 +14,7 @@ const signupWithEmailSchemaResponse = t.Object({
     cookies: t.Optional(
         t.Object({
             accessToken: t.Optional(t.String()),
+            refreshToken: t.Optional(t.String()),
             csrfToken: t.Optional(t.String()),
             sessionId: t.Optional(t.String()),
         })),

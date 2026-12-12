@@ -5,8 +5,8 @@ import { userStatusEnum } from ".";
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
-  uid: varchar("uid",{length: 11}).notNull().unique(),
   authId: uuid("auth_id").references(() => auths.id, { onDelete: "cascade" }).notNull(),
+  referralCode: varchar('referral_code', { length: 11 }).notNull().unique(),
   nickName: varchar("nick_name", { length: 12 }).unique(),
   avatar: varchar("avatar", { length: 255 }).default(""),/// Profile picture URL
   bio: varchar("bio", { length: 255 }).default(""),
@@ -23,15 +23,14 @@ export const users = pgTable('users', {
   acceptedPrivacyAt: timestamp("accepted_privacy_at"),
 
   ...timestamps
-},(t) => [
+}, (t) => [
   /// Primary indexes
- index("users_auth_id_idx").on(t.authId),
- index("users_uid_idx").on(t.uid),
-  
+  index("users_auth_id_idx").on(t.authId),
+
   /// Business logic indexes
   index("users_status_idx").on(t.status),
-  
+
   /// Unique constraints
-   uniqueIndex("users_auth_id_unique").on(t.authId),
+  uniqueIndex("users_auth_id_unique").on(t.authId),
 ])
 

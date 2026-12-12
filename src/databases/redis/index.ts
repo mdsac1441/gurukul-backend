@@ -13,12 +13,12 @@ const REDIS_PASSWORD = Bun.env.REDIS_PASSWORD || undefined
 
 
 export const redis = new Redis({
-    /// TO-DO
-    host: REDIS_HOST,
-    port: REDIS_PORT,
-    password: REDIS_PASSWORD,
-    db: REDIS_DB,
-    lazyConnect: true,
+  /// TO-DO
+  host: REDIS_HOST,
+  port: REDIS_PORT,
+  password: REDIS_PASSWORD,
+  db: REDIS_DB,
+  lazyConnect: true,
 })
 
 export const redisWithLocalCacheSupport = new CacheManager(redis)
@@ -31,7 +31,7 @@ export const emailQueueWithRedis = new Bull('emailQueue', {
     password: REDIS_PASSWORD,
     db: REDIS_DB,
   },
-    settings: {
+  settings: {
     /// Better connection settings
     lockDuration: 30000,
     stalledInterval: 30000,

@@ -5,7 +5,6 @@ import postgres from 'postgres';
 export * from './common';
 export * from './user';
 export * from './auth'
-export * from './referral'
 
 
 const DATABASE_URL = process.env.DATABASE_URL!

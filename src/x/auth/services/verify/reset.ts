@@ -32,9 +32,8 @@ export const verifyWithResetlService = async (tokenPayload: any, newPassword: st
         throw new Error("User not found or password update failed");
     }
 
-    return returnAuthTokens({
-        auth: auth,
-        message: "Password reset successfully",
-    });
+    return {
+        message: "Password reset successfully! Please login with your new password"
+    };
 
 }

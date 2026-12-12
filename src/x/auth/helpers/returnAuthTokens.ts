@@ -7,12 +7,13 @@ export const returnAuthTokens = async ({ auth, message }: { auth: any, message: 
         // role: auth.roleId, /// will add later
     }
     /// Generate tokens and CSRF token
-    const { accessToken, csrfToken, sessionId } = await generateTokens(publicAuth);
-    
+    const { accessToken, refreshToken, csrfToken, sessionId } = await generateTokens(publicAuth);
+
     return {
         message,
         cookies: {
             accessToken: accessToken,
+            refreshToken: refreshToken,
             sessionId: sessionId,
             csrfToken: csrfToken,
         }

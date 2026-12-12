@@ -11,12 +11,3 @@ export const userStatusEnum = pgEnum("user_status", [
   'CLOSED',
   'UNDER_REVIEW'
 ])
-
-export const apiKeyStatusEnum = pgEnum("api_status", [
-    "ACTIVE",
-    "INACTIVE",
-    "REVOKED",
-    "EXPIRED",
-    "LOCKED",
-    "SUSPENDED"
-])

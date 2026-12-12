@@ -1,4 +1,4 @@
-import { randomInt, randomBytes,createHash } from 'node:crypto'
+import { randomInt, randomBytes, createHash } from 'node:crypto'
 import { TOKEN_HASH_CONFIG } from './loadHmacPepper'
 import { timingSafeCompare } from './timingSafeCompare'
 
@@ -54,7 +54,7 @@ export const hashPassword = async (password: string): Promise<string> => {
  */
 
 export const verifyPassword = async (password: string, hashedPassword: string): Promise<boolean> => {
-    return await Bun.password.verify(password,  hashedPassword)
+    return await Bun.password.verify(password, hashedPassword)
 }
 
 
@@ -114,7 +114,7 @@ export const verifyToken = async (
 
 
 
-export const generateRandomNickname= (strategy: 'anonymous' | 'descriptive' = 'anonymous'): string => {
+export const generateRandomNickname = (strategy: 'anonymous' | 'descriptive' = 'anonymous'): string => {
     if (strategy === 'descriptive') {
         const adjectives = [
             "AizuEx", "Swift", "Mighty", "Silent", "Brave", "Crazy",
@@ -127,7 +127,7 @@ export const generateRandomNickname= (strategy: 'anonymous' | 'descriptive' = 'a
         ];
         const adjective = adjectives[Math.floor(Math.random() * adjectives.length)];
         const noun = nouns[Math.floor(Math.random() * nouns.length)];
-        const number = Math.floor(10 + Math.random() * 9000); 
+        const number = Math.floor(10 + Math.random() * 9000);
 
         return `${adjective}${noun}${number}`;
     }
@@ -135,27 +135,10 @@ export const generateRandomNickname= (strategy: 'anonymous' | 'descriptive' = 'a
     return "User-" + Math.random().toString(36).substring(2, 8);
 }
 
-export const generateReferralCode = (userId: string,len:number = 11): string => {
-  return createHash("sha256")
-    .update(userId)
-    .digest("hex")
-    .substring(0, len)
-    .toUpperCase()
-}
-
-export const generateUID = (id: string, len: number = 11): string => {
-  const hash = createHash("sha256")
-    .update(id)
-    .digest("hex")
-    .toUpperCase();
-  
-  /// Take numeric characters from the hash to form the numeric part
-  const numericHash = hash.replace(/[^0-9]/g, '');
-  
-  /// Ensure we have enough numeric characters
-  const numericPart = numericHash.length >= len - 1 
-    ? numericHash.substring(0, len - 1)
-    : numericHash.padEnd(len - 1, '0'); // Pad with zeros if not enough numbers
-  
-  return `U${numericPart}`;
+export const generateReferralCode = (authId: string, len: number = 11): string => {
+    return createHash("sha256")
+        .update(authId)
+        .digest("hex")
+        .substring(0, len)
+        .toUpperCase()
 }

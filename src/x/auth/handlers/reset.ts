@@ -1,6 +1,6 @@
 import Elysia from "elysia";
 import { resetModelType } from "../types/reset";
-import { resetService } from "../services/reset";
+import { resetService } from "../services";
 
 
 export const xReset = new Elysia()

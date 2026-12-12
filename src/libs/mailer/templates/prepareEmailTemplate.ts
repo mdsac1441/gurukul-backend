@@ -9,8 +9,8 @@ interface EmailConfig {
 }
 
 const emailConfig: EmailConfig = {
-  fullLogo: "https://www.aizuex.com/_next/static/media/logol.3b33a583.svg",
-  siteName: 'AizuEx',
+  fullLogo: "https://www.gurukulcc.com/logo.png",
+  siteName: 'GurukulCC',
   siteUrl: MFX_SITE_URL
 };
 
@@ -22,11 +22,11 @@ const replaceAllOccurrences = (
   if (str == null || typeof str !== 'string') {
     return "";
   }
-  
+
   if (typeof search === 'string') {
     return str.split(search).join(replace);
   }
-  
+
   return str.replace(search, replace);
 }
 
@@ -37,7 +37,7 @@ const isErrnoException = (err: unknown): err is NodeJS.ErrnoException => {
 /// Cache for template
 let templateCache: string | null = null;
 
-export  const  prepareEmailTemplate = async (
+export const prepareEmailTemplate = async (
   processedTemplate: string,
   processedSubject: string
 ): Promise<string> => {
@@ -47,7 +47,7 @@ export  const  prepareEmailTemplate = async (
     /// Use cached template if available
     if (!templateCache) {
       templateCache = await promises.readFile(templatePath, "utf-8");
-      
+
       if (!templateCache.trim()) {
         throw new Error("Email template is empty");
       }
@@ -62,7 +62,7 @@ export  const  prepareEmailTemplate = async (
       "%SUBJECT%": processedSubject,
       "%FOOTER%": emailConfig.siteName,
       "%YEAR%": new Date().getFullYear().toString(),
-      "%CURRENT_DATE%": new Date().toLocaleDateString(), 
+      "%CURRENT_DATE%": new Date().toLocaleDateString(),
     };
 
     return Object.entries(replacements).reduce(
@@ -74,11 +74,11 @@ export  const  prepareEmailTemplate = async (
     if (isErrnoException(error) && error.code === "ENOENT") {
       throw new Error(`Email template not found at: ${templatePath}`);
     }
-    
+
     if (error instanceof Error) {
       throw new Error(`Failed to prepare email template: ${error.message}`);
     }
-    
+
     throw new Error("Unknown error occurred while preparing email template");
   }
 }

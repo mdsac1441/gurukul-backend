@@ -1,14 +1,11 @@
 import { eq, or } from "drizzle-orm"
-import { auths, DBClient, mfaMethods, users } from "../../../../databases/postgres/schema"
-import { password } from "bun";
-import { status } from "elysia";
+import { auths, DBClient, users } from "../../../../databases/postgres/schema"
 
 
 export const profileMeService = async (id: string) => {
-    
-    const [user] = await  DBClient.select({
+
+    const [user] = await DBClient.select({
         id: users.id,
-        uid: users.uid,
         nickName: users.nickName,
         status: users.status,
         createdAt: users.createdAt,
@@ -17,13 +14,12 @@ export const profileMeService = async (id: string) => {
             email: auths.email,
             isEmailVerified: auths.isEmailVerified,
             isPhoneVerified: auths.isPhoneVerified,
-            lastLoginAt :auths.lastLoginAt
+            lastLoginAt: auths.lastLoginAt
         }
     })
-    .from(users)
-    .leftJoin(auths, eq(auths.id, users.authId))
-    .leftJoin(mfaMethods,eq(mfaMethods.authId,auths.id))
-    .where(or(eq(users.id,id),eq(users.authId,id)))
-    .limit(1)
+        .from(users)
+        .leftJoin(auths, eq(auths.id, users.authId))
+        .where(or(eq(users.id, id), eq(users.authId, id)))
+        .limit(1)
     return user
 }

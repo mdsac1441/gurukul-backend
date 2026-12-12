@@ -13,13 +13,10 @@ const loginWithEmailSchemaResponse = t.Object({
     cookies: t.Optional(
         t.Object({
             accessToken: t.Optional(t.String()),
+            refreshToken: t.Optional(t.String()),
             csrfToken: t.Optional(t.String()),
             sessionId: t.Optional(t.String()),
         })),
-    mfa: t.Optional(t.Object({
-        enabled: t.Boolean(),
-        type: t.Array(t.String())
-    })),
     authId: t.Optional(t.String())
 
 })

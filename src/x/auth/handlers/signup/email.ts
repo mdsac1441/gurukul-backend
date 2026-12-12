@@ -5,7 +5,7 @@ import { signupWithEmailService } from "../../services/signup";
 
 export const withEmail = new Elysia()
   .use(signupWithEmailModelType)
-  .post('/email', async ( {set ,body} )=>{
+  .post('/email', async ({ set, body }) => {
     try {
       const data = await signupWithEmailService(body);
       set.status = 200;
@@ -14,10 +14,11 @@ export const withEmail = new Elysia()
         code: 200,
         msg: data.message,
         data: {
-            cookies:{
-                ...data.cookies,
-                accessToken: await data.cookies?.accessToken,
-            }
+          cookies: {
+            ...data.cookies,
+            accessToken: await data.cookies?.accessToken,
+            refreshToken: await data.cookies?.refreshToken
+          }
         }
       }
     } catch (error) {
@@ -28,7 +29,7 @@ export const withEmail = new Elysia()
       }
     }
   },
-  {
-    body: 'auth.signup.email.body',
-    response: 'auth.signup.email.response'
-  });
+    {
+      body: 'auth.signup.email.body',
+      response: 'auth.signup.email.response'
+    });

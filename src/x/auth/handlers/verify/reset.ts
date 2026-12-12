@@ -3,6 +3,7 @@ import { resetToken } from "../../../../middlewares/helpers";
 import { verifyWithResetlService } from "../../services/verify";
 import { verifyWithResetModelType } from "../../types/verify";
 import { TokenType } from "../../../../databases/postgres/schema";
+import { validatePassword } from "../../../../libs";
 
 
 export const verifyResetEmail = new Elysia()
@@ -10,7 +11,8 @@ export const verifyResetEmail = new Elysia()
     .use(resetToken)
     .post('/reset', async ({ set, resetJwt, body }) => {
         try {
-            const tokenPayload = await resetJwt.verify(body.token)
+            const { newPassword, confirmPassword, token } = body
+            const tokenPayload = await resetJwt.verify(token)
             if (!tokenPayload) {
                 return {
                     success: false,
@@ -18,18 +20,25 @@ export const verifyResetEmail = new Elysia()
                     msg: 'Invalid reset verification token'
                 }
             }
-            const data = await verifyWithResetlService(tokenPayload,body.newPassword)
+
+            if (!validatePassword(newPassword)) {
+                throw new Error("Invalid password format");
+            }
+
+            if (newPassword !== confirmPassword) {
+                set.status = 200;
+                return {
+                    success: false,
+                    code: 200,
+                    msg: "Passwords do not match",
+                }
+            }
+            const data = await verifyWithResetlService(tokenPayload, newPassword)
             set.status = 200;
             return {
                 success: true,
                 code: 200,
-                msg: data.message,
-                data: {
-                    cookies: {
-                        ...data.cookies,
-                        accessToken: await data.cookies?.accessToken,
-                    }
-                }
+                msg: data.message
             }
         } catch (error) {
             return {

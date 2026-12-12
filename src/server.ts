@@ -14,9 +14,9 @@ const app = new Elysia()
       path: "/swagger",
       documentation: {
         info: {
-          title: "AizuEx Backend API By MetaflowX",
+          title: "Gurukulcc Backend API By MetaflowX",
           version: "1.0.0",
-          description: "AizuEx Backend API Documentation",
+          description: "Gurukulcc Backend API Documentation",
         },
         servers: [
           {
@@ -45,7 +45,7 @@ const app = new Elysia()
   ))
   .get("/health", ({ set }) => {
     set.status = 200
-    return { success: true, message: "AizuEx Backend API Server is Healthy" }
+    return { success: true, message: "Gurukulcc Backend API Server is Healthy" }
   }, {
     tags: ["Health"],
   })
@@ -53,6 +53,6 @@ const app = new Elysia()
   .listen(PORT)
 
 console.log(
-  `🦊 AizuEx Backend API is running at ${app.server?.hostname}:${app.server?.port}`
+  `🦊 Gurukulcc Backend API is running at ${app.server?.hostname}:${app.server?.port}`
 )
 

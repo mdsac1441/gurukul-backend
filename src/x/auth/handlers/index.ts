@@ -1,13 +1,11 @@
 import { Elysia } from 'elysia'
-import { loadAndConvertKeyPair, loadConfig } from '../../../libs';
-import { accessToken } from '../../../middlewares/helpers/accessToken';
-import { jwtVerify, SignJWT } from "jose";
-import { authMiddleware } from '../../../middlewares/authMiddleware';
+import { loadConfig } from '../../../libs';
 import xSignup from './signup';
 import xLogin from './login';
 import xVerify from './verify';
 import { xReset } from './reset';
-import xMfa from './mfa';
+import { xResend } from './resend';
+import { xChangePassword } from './change-password';
 const config = await loadConfig('auth');
 
 const xAuthHandlers = new Elysia(
@@ -20,6 +18,7 @@ const xAuthHandlers = new Elysia(
     .use(xLogin)
     .use(xVerify)
     .use(xReset)
-    .use(xMfa)
+    .use(xResend)
+    .use(xChangePassword)
 
 export default xAuthHandlers

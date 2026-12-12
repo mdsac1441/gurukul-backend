@@ -1,12 +1,12 @@
 
-export const MFX_SITE_URL = process.env.MFX_SITE_URL || "https://www.aizuex.com";
-export const MFX_SITE_NAME = process.env.MFX_SITE_NAME || "AizuEx";
+export const MFX_SITE_URL = process.env.MFX_SITE_URL || "https://www.gurukulcc.com";
+export const MFX_SITE_NAME = process.env.MFX_SITE_NAME || "GurukulCC";
 
 export const MFX_NODEMAILER_FROM =
-    process.env.MFX_NODEMAILER_FROM! || "<no-reply@aizuex.com>";
+    process.env.MFX_NODEMAILER_FROM! || "<no-reply@gurukulcc.com>";
 
 export const MFX_NODEMAILER_REPLY_TO =
-    process.env.MFX_NODEMAILER_REPLY_TO! || "support@aizuex.com";
+    process.env.MFX_NODEMAILER_REPLY_TO! || "support@gurukulcc.com";
 
 export const MFX_NODEMAILER_SMTP_SENDER =
     process.env.MFX_NODEMAILER_SMTP_SENDER! || "";

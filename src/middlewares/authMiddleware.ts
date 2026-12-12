@@ -16,18 +16,18 @@ export const authMiddleware = (app: Elysia) =>
     .use(bearer())
     .use(accessToken)
     .use(refreshToken)
-    .derive(async ({ 
-      accessJwt, 
+    .derive(async ({
+      accessJwt,
       refreshJwt,
-      bearer, 
+      bearer,
       headers,
-      set, 
-      path 
+      set,
+      path
     }) => {
       /// Determine auth context based on route and headers
       const getAuthContext = (): AuthContext => {
         const apiKey = headers['x-azx-key'];
-        
+
         /// Platform API routes
         if (apiKey) {
           return {
@@ -74,7 +74,7 @@ export const authMiddleware = (app: Elysia) =>
             throw new Error('Invalid platform API key');
           }
 
-          return { 
+          return {
             authType: 'platform',
             platformKey: apiKey
           };
@@ -88,8 +88,8 @@ export const authMiddleware = (app: Elysia) =>
 
         if (context.verify && bearer) {
 
-          const payload = await context.verify(bearer);  
-          
+          const payload = await context.verify(bearer);
+
           if (!payload) {
             set.status = 403;
             throw new Error(`Invalid ${context.type} token`);
@@ -97,27 +97,27 @@ export const authMiddleware = (app: Elysia) =>
 
           // Additional validation for access tokens
           if (context.type === 'access') {
-            const authId = payload.sub as any as { id: string};
-            
+            const authId = payload.sub as any as { id: string };
+
             if (!authId.id) {
               set.status = 403;
               throw new Error('Token missing user identifier');
             }
             const user = await profileMeService(authId.id)
-            
+
             if (!user) {
               set.status = 403;
               throw new Error('User not found');
             }
 
-            return { 
+            return {
               authType: 'jwt',
               user: authId.id,
               tokenType: 'access'
             };
           }
 
-          return { 
+          return {
             authType: 'jwt',
             tokenPayload: payload,
             tokenType: context.type
@@ -125,7 +125,7 @@ export const authMiddleware = (app: Elysia) =>
         }
 
         return { authType: 'none' };
-        
+
       } catch (error) {
         if (error instanceof Error) {
           // Handle JWT expiration
@@ -133,13 +133,13 @@ export const authMiddleware = (app: Elysia) =>
             set.status = 401;
             throw new Error(`${context.type} token has expired`);
           }
-          
+
           // Re-throw already handled errors
           if ([401, 403].includes(set.status as number)) {
             throw error;
           }
         }
-        
+
         set.status = 500;
         throw new Error(`Authentication failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
       }

@@ -10,12 +10,12 @@ services:
     env_file:
       - ../envs/postgres.env # for custom env to override below environment
     environment:
-      POSTGRES_PASSWORD: 'admin' # no need for password if we set POSTGRES_HOST_AUTH_METHOD is 'trust'
+      POSTGRES_PASSWORD: 'admin123gurukul' # no need for password if we set POSTGRES_HOST_AUTH_METHOD is 'trust'
       POSTGRES_USER: 'admin'
     ports:
       - 5432:5432
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
   pgAdmin:
     image: dpage/pgadmin4
     container_name: pgAdmin

@@ -57,7 +57,7 @@ export async function fetchAndProcessEmailVerification(
       }
     }
 
-  const variables = {
+    const variables = {
       NICK_NAME: NICK_NAME || "User",
       CREATED_AT,
       LAST_LOGIN,
@@ -74,7 +74,7 @@ export async function fetchAndProcessEmailVerification(
 }
 
 
-const mfaOtpEmailBody = (TOKEN:string) => `
+const mfaOtpEmailBody = (TOKEN: string) => `
   <p>Hello %NICK_NAME%,</p>
   <p>We received a request to log in to your AizuEx account. Please use the following One-Time Password (OTP) to complete your login:</p>
 
@@ -107,8 +107,8 @@ const EmailVerificationBody = (encodedToken: string) => `
       <p>Thank you for signing up on <strong>%CREATED_AT%</strong>. 
       Please verify your email address by clicking the button below:</p>
       <p style="text-align:center;">
-        <a href="https://aizuex.com/verify?token=${encodedToken}"
-           style="display:inline-block; background:#01A4B5; color:#fff; padding:12px 24px; border-radius:6px; text-decoration:none !important; font-weight:bold;">
+        <a href="https://gurukulcc.com/verify?token=${encodedToken}"
+           style="display:inline-block; background-color: #795ff8; background:linear-gradient(135deg, #795ff8 0%, #8e76fa 50%, #5b3ef6 100%); color:#fff; padding:12px 24px; border-radius:6px; text-decoration:none !important; font-weight:bold;">
           Verify Email
         </a>
       </p>

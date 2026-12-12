@@ -7,7 +7,7 @@ import { randomUUIDv7 } from "bun"
 
 const JWT_EXPIRY = Bun.env.JWT_EXPIRY! || process.env.JWT_EXPIRY! || '5m'
 
-export const issuerKey = 'AizuEx Platform'
+export const issuerKey = 'GurukulCC Platform'
 
 export const accessToken = new Elysia()
     .use(bearer())

@@ -3,7 +3,8 @@ import { responseSchema } from "../../../shared/types"
 
 const verifyWithResetSchemaRequest = t.Object({
     token: t.String(),
-    newPassword: t.String()
+    newPassword: t.String(),
+    confirmPassword: t.String()
 })
 
 const verifyWithResetSchemaResponse = t.Object({

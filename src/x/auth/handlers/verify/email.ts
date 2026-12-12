@@ -18,7 +18,7 @@ export const verifyEmail = new Elysia()
                     msg: 'Invalid verification token'
                 }
             }
-            const data = await verifyWithEmailService(tokenPayload,TokenType.VERIFICATION)
+            const data = await verifyWithEmailService(tokenPayload, TokenType.VERIFICATION)
             set.status = 200;
             return {
                 success: true,
@@ -28,6 +28,7 @@ export const verifyEmail = new Elysia()
                     cookies: {
                         ...data.cookies,
                         accessToken: await data.cookies?.accessToken,
+                        refreshToken: await data.cookies?.refreshToken
                     }
                 }
             }
