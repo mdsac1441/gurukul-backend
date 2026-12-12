@@ -6,6 +6,7 @@ import xVerify from './verify';
 import { xReset } from './reset';
 import { xResend } from './resend';
 import { xChangePassword } from './change-password';
+import { xRefresh } from './refresh';
 const config = await loadConfig('auth');
 
 const xAuthHandlers = new Elysia(
@@ -20,5 +21,6 @@ const xAuthHandlers = new Elysia(
     .use(xReset)
     .use(xResend)
     .use(xChangePassword)
+    .use(xRefresh)
 
 export default xAuthHandlers
