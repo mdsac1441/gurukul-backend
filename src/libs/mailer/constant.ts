@@ -23,6 +23,8 @@ export const MFX_NODEMAILER_SMTP_PORT =
 export const MFX_NODEMAILER_SMTP_ENCRYPTION =
     process.env.MFX_NODEMAILER_SMTP_ENCRYPTION! || "tls";
 
+export const MFX_RESEND_API_KEY = process.env.MFX_RESEND_API_KEY! || "";
+
 export const MFX_SENDGRID_API_KEY = process.env.MFX_SENDGRID_API_KEY! || "";
 
 export const MFX_SENDGRID_SENDER = process.env.MFX_SENDGRID_SENDER! || "";
