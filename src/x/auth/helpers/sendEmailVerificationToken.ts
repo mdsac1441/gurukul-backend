@@ -1,4 +1,3 @@
-import { eq } from "drizzle-orm";
 import { auths, DBClient } from "../../../databases/postgres/schema";
 import { generateVerificationToken } from "../../../middlewares/helpers";
 import { emailQueueWithRedis } from "../../../databases/redis";
@@ -21,7 +20,7 @@ export const sendEmailVerificationToken = async (
     });
 
     try {
-         await emailQueueWithRedis.add({
+        await emailQueueWithRedis.add({
             emailData: {
                 TO: email,
                 NICK_NAME: user.nickName,

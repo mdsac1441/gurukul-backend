@@ -17,7 +17,9 @@ const initX = new Elysia({ prefix: 'api/v1' })
         return { serverTime: Date.now() }
     }, {
         tags: ["Time"],
-        description: "Get the current server time"
+        detail: {
+            description: "Get the current server time",
+        }
     })
     .use(xAuthAdapter)
     .use(xUserAdapter)

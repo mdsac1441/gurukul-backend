@@ -15,4 +15,4 @@ if (!DATABASE_URL) {
 }
 
 const client = postgres(DATABASE_URL);
-export const DBClient = drizzle(client);
+export const DBClient = drizzle({ client });
