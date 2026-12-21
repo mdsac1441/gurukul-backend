@@ -1,23 +1,14 @@
-import AdminRepository from "../repositories";
-import PaymentRepository from "../../payment/repositories";
-import {
-  generateOrderNumber,
-  generateReceiptNumber,
-} from "../../payment/helpers";
+import CourseAdminRepository from "../repositories";
+import PaymentAdminRepository from "../../../payment/admin/repositories";
 import {
   AppHttpError,
   assertAdminPermission,
   assertDateRange,
-  calculateDiscountPercent,
   ensurePatchNotEmpty,
-  formatCoupon,
-  formatCourse,
-  formatPaymentOrder,
   normalizeCode,
   normalizeCurrency,
   normalizeSlug,
   normalizeStringArray,
-  normalizeSyllabus,
   optionalText,
   parseOptionalDate,
   requiredText,
@@ -25,6 +16,13 @@ import {
   slugify,
   toPaise,
   type AdminContext,
+} from "../../../admin/helpers";
+import {
+  ensureCourse,
+  formatCoupon,
+  formatCourse,
+  normalizeMediumForCourse,
+  normalizeSyllabus,
 } from "../helpers";
 import type {
   BatchCourseCreateBody,
@@ -47,9 +45,6 @@ import type {
   LecturePatchBody,
   MaterialCreateBody,
   MaterialPatchBody,
-  PaymentOrderCreateBody,
-  PaymentOrderPatchBody,
-  PaymentOrderVerifyBody,
   SubjectCreateBody,
   SubjectPatchBody,
   TimetableCreateBody,
@@ -58,60 +53,34 @@ import type {
 
 const now = () => new Date();
 
-const ensureCourse = async (courseId: string) => {
-  const course = await AdminRepository.findCourseById(courseId);
-  if (!course) throw new AppHttpError(404, "Course not found");
-  return course;
-};
-
 const ensureFaculty = async (facultyId: string) => {
-  const faculty = await AdminRepository.findFacultyById(facultyId);
+  const faculty = await CourseAdminRepository.findFacultyById(facultyId);
   if (!faculty) throw new AppHttpError(404, "Faculty not found");
   return faculty;
 };
 
 const ensureSubject = async (subjectId: string) => {
-  const subject = await AdminRepository.findSubjectById(subjectId);
+  const subject = await CourseAdminRepository.findSubjectById(subjectId);
   if (!subject) throw new AppHttpError(404, "Subject not found");
   return subject;
 };
 
 const ensureChapter = async (chapterId: string) => {
-  const chapter = await AdminRepository.findChapterById(chapterId);
+  const chapter = await CourseAdminRepository.findChapterById(chapterId);
   if (!chapter) throw new AppHttpError(404, "Chapter not found");
   return chapter;
 };
 
 const ensureLecture = async (lectureId: string) => {
-  const lecture = await AdminRepository.findLectureById(lectureId);
+  const lecture = await CourseAdminRepository.findLectureById(lectureId);
   if (!lecture) throw new AppHttpError(404, "Lecture not found");
   return lecture;
 };
 
 const ensureBatch = async (batchId: string) => {
-  const batch = await AdminRepository.findBatchById(batchId);
+  const batch = await CourseAdminRepository.findBatchById(batchId);
   if (!batch) throw new AppHttpError(404, "Batch not found");
   return batch;
-};
-
-const normalizeMediumForCourse = (
-  course: { mediums: string[]; language: string },
-  value: unknown
-): string => {
-  const allowed = (course.mediums.length > 0 ? course.mediums : [course.language])
-    .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-    .map((item) => item.trim());
-  const requested = requiredText(value ?? course.language, "medium", 50);
-  const matched = allowed.find(
-    (item) => item.toLowerCase() === requested.toLowerCase()
-  );
-  if (!matched) {
-    throw new AppHttpError(
-      400,
-      `Unsupported medium '${requested}'. Allowed mediums: ${allowed.join(", ")}`
-    );
-  }
-  return matched;
 };
 
 const buildCourseCreateValues = (input: CourseCreateBody) => {
@@ -173,7 +142,7 @@ const buildCourseCreateValues = (input: CourseCreateBody) => {
 
 const buildCoursePatchValues = (
   input: CoursePatchBody,
-  existing: NonNullable<Awaited<ReturnType<typeof AdminRepository.findCourseById>>>
+  existing: NonNullable<Awaited<ReturnType<typeof CourseAdminRepository.findCourseById>>>
 ) => {
   const values: Record<string, unknown> = {};
 
@@ -288,7 +257,7 @@ export const listAdminCoursesService = async (
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw new AppHttpError(400, "Invalid limit");
   }
-  const { rows, total } = await AdminRepository.listAdminCourses({
+  const { rows, total } = await CourseAdminRepository.listAdminCourses({
     search: query.search?.trim() || undefined,
     status: query.status,
     page,
@@ -313,9 +282,9 @@ export const getAdminCourseBundleService = async (
   courseId: string
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const course = await AdminRepository.findCourseById(courseId);
+  const course = await CourseAdminRepository.findCourseById(courseId);
   if (!course) throw new AppHttpError(404, "Course not found");
-  const bundle = await AdminRepository.findAdminCourseBundle(courseId);
+  const bundle = await CourseAdminRepository.findAdminCourseBundle(courseId);
   return {
     course: formatCourse(course),
     subjects: bundle.subjects,
@@ -341,10 +310,10 @@ export const createCourseService = async (
 ) => {
   assertAdminPermission(admin, "course:manage");
   const values = buildCourseCreateValues(input);
-  const existing = await AdminRepository.findCourseBySlug(values.slug, true);
+  const existing = await CourseAdminRepository.findCourseBySlug(values.slug, true);
   if (existing) throw new AppHttpError(409, "Course slug already exists");
   const course = await runDb(
-    () => AdminRepository.createCourse(values),
+    () => CourseAdminRepository.createCourse(values),
     "Course"
   );
   return formatCourse(course);
@@ -357,7 +326,7 @@ export const updateCourseService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const existing = await AdminRepository.findCourseById(courseId);
+  const existing = await CourseAdminRepository.findCourseById(courseId);
   if (!existing) throw new AppHttpError(404, "Course not found");
 
   let values: Record<string, unknown>;
@@ -374,19 +343,19 @@ export const updateCourseService = async (
   }
 
   if (typeof values.slug === "string" && values.slug !== existing.slug) {
-    const duplicate = await AdminRepository.findCourseBySlug(values.slug, true);
+    const duplicate = await CourseAdminRepository.findCourseBySlug(values.slug, true);
     if (duplicate && duplicate.id !== existing.id) {
       throw new AppHttpError(409, "Course slug already exists");
     }
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateCourse(courseId, values),
+    () => CourseAdminRepository.updateCourse(courseId, values),
     "Course"
   );
   if (!updated) throw new AppHttpError(404, "Course not found");
-  await AdminRepository.refreshCourseStats(courseId);
-  const refreshed = await AdminRepository.findCourseById(courseId);
+  await CourseAdminRepository.refreshCourseStats(courseId);
+  const refreshed = await CourseAdminRepository.findCourseById(courseId);
   return formatCourse(refreshed ?? updated);
 };
 
@@ -395,19 +364,19 @@ export const deleteCourseService = async (
   courseId: string
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const course = await AdminRepository.findCourseById(courseId);
+  const course = await CourseAdminRepository.findCourseById(courseId);
   if (!course) throw new AppHttpError(404, "Course not found");
 
-  await AdminRepository.softDeleteCourse(courseId);
+  await CourseAdminRepository.softDeleteCourse(courseId);
   await Promise.all([
-    AdminRepository.softDeleteSubjectsByCourse(courseId),
-    AdminRepository.softDeleteSectionsByCourse(courseId),
-    AdminRepository.softDeleteLessonsByCourse(courseId),
-    AdminRepository.softDeleteMaterialsByCourse(courseId),
-    AdminRepository.softDeleteTimetableByCourse(courseId),
-    AdminRepository.softDeleteCouponsByCourse(courseId),
-    AdminRepository.hardDeleteCourseFacultiesByCourse(courseId),
-    AdminRepository.hardDeleteBatchCoursesByCourse(courseId),
+    CourseAdminRepository.softDeleteSubjectsByCourse(courseId),
+    CourseAdminRepository.softDeleteSectionsByCourse(courseId),
+    CourseAdminRepository.softDeleteLessonsByCourse(courseId),
+    CourseAdminRepository.softDeleteMaterialsByCourse(courseId),
+    CourseAdminRepository.softDeleteTimetableByCourse(courseId),
+    CourseAdminRepository.softDeleteCouponsByCourse(courseId),
+    CourseAdminRepository.hardDeleteCourseFacultiesByCourse(courseId),
+    CourseAdminRepository.hardDeleteBatchCoursesByCourse(courseId),
   ]);
 
   return { id: courseId, deleted: true };
@@ -423,7 +392,7 @@ const buildSubjectCreateValues = async (
   await ensureCourse(courseId);
   const title = requiredText(input.title, "title", 180);
   const slug = input.slug ? normalizeSlug(input.slug) : slugify(title, 180);
-  const duplicate = await AdminRepository.findSubjectByCourseAndSlug(
+  const duplicate = await CourseAdminRepository.findSubjectByCourseAndSlug(
     courseId,
     slug,
     true
@@ -452,7 +421,7 @@ export const createSubjectService = async (
 ) => {
   assertAdminPermission(admin, "course:manage");
   const values = await buildSubjectCreateValues(courseId, input);
-  return runDb(() => AdminRepository.createSubject(values), "Subject");
+  return runDb(() => CourseAdminRepository.createSubject(values), "Subject");
 };
 
 export const updateSubjectService = async (
@@ -462,7 +431,7 @@ export const updateSubjectService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const existing = await AdminRepository.findSubjectById(subjectId);
+  const existing = await CourseAdminRepository.findSubjectById(subjectId);
   if (!existing) throw new AppHttpError(404, "Subject not found");
 
   let values: Record<string, unknown>;
@@ -501,7 +470,7 @@ export const updateSubjectService = async (
   }
 
   if (typeof values.slug === "string" && values.slug !== existing.slug) {
-    const duplicate = await AdminRepository.findSubjectByCourseAndSlug(
+    const duplicate = await CourseAdminRepository.findSubjectByCourseAndSlug(
       existing.courseId,
       values.slug,
       true
@@ -512,7 +481,7 @@ export const updateSubjectService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateSubject(subjectId, values),
+    () => CourseAdminRepository.updateSubject(subjectId, values),
     "Subject"
   );
   if (!updated) throw new AppHttpError(404, "Subject not found");
@@ -524,17 +493,17 @@ export const deleteSubjectService = async (
   subjectId: string
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const subject = await AdminRepository.findSubjectById(subjectId);
+  const subject = await CourseAdminRepository.findSubjectById(subjectId);
   if (!subject) throw new AppHttpError(404, "Subject not found");
 
-  await AdminRepository.softDeleteSubject(subjectId);
+  await CourseAdminRepository.softDeleteSubject(subjectId);
   await Promise.all([
-    AdminRepository.softDeleteSectionsBySubject(subjectId),
-    AdminRepository.softDeleteLessonsBySubject(subjectId),
-    AdminRepository.softDeleteMaterialsBySubject(subjectId),
-    AdminRepository.setTimetableSubjectNull(subjectId),
+    CourseAdminRepository.softDeleteSectionsBySubject(subjectId),
+    CourseAdminRepository.softDeleteLessonsBySubject(subjectId),
+    CourseAdminRepository.softDeleteMaterialsBySubject(subjectId),
+    CourseAdminRepository.setTimetableSubjectNull(subjectId),
   ]);
-  await AdminRepository.refreshCourseStats(subject.courseId);
+  await CourseAdminRepository.refreshCourseStats(subject.courseId);
   return { id: subjectId, deleted: true };
 };
 
@@ -547,7 +516,7 @@ const buildChapterCreateValues = async (
 ) => {
   const subject = await ensureSubject(subjectId);
   const chapterNumber = input.chapterNumber;
-  const duplicate = await AdminRepository.findChapterBySubjectAndNumber(
+  const duplicate = await CourseAdminRepository.findChapterBySubjectAndNumber(
     subjectId,
     chapterNumber,
     true
@@ -578,7 +547,7 @@ export const createChapterService = async (
 ) => {
   assertAdminPermission(admin, "course:manage");
   const values = await buildChapterCreateValues(subjectId, input);
-  return runDb(() => AdminRepository.createChapter(values), "Chapter");
+  return runDb(() => CourseAdminRepository.createChapter(values), "Chapter");
 };
 
 export const updateChapterService = async (
@@ -588,7 +557,7 @@ export const updateChapterService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const existing = await AdminRepository.findChapterById(chapterId);
+  const existing = await CourseAdminRepository.findChapterById(chapterId);
   if (!existing) throw new AppHttpError(404, "Chapter not found");
 
   let values: Record<string, unknown>;
@@ -625,7 +594,7 @@ export const updateChapterService = async (
     typeof values.chapterNumber === "number" &&
     values.chapterNumber !== existing.chapterNumber
   ) {
-    const duplicate = await AdminRepository.findChapterBySubjectAndNumber(
+    const duplicate = await CourseAdminRepository.findChapterBySubjectAndNumber(
       existing.subjectId,
       values.chapterNumber,
       true
@@ -639,7 +608,7 @@ export const updateChapterService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateChapter(chapterId, values),
+    () => CourseAdminRepository.updateChapter(chapterId, values),
     "Chapter"
   );
   if (!updated) throw new AppHttpError(404, "Chapter not found");
@@ -651,15 +620,15 @@ export const deleteChapterService = async (
   chapterId: string
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const chapter = await AdminRepository.findChapterById(chapterId);
+  const chapter = await CourseAdminRepository.findChapterById(chapterId);
   if (!chapter) throw new AppHttpError(404, "Chapter not found");
 
-  await AdminRepository.softDeleteChapter(chapterId);
+  await CourseAdminRepository.softDeleteChapter(chapterId);
   await Promise.all([
-    AdminRepository.softDeleteLessonsBySection(chapterId),
-    AdminRepository.softDeleteMaterialsBySection(chapterId),
+    CourseAdminRepository.softDeleteLessonsBySection(chapterId),
+    CourseAdminRepository.softDeleteMaterialsBySection(chapterId),
   ]);
-  await AdminRepository.refreshCourseStats(chapter.courseId);
+  await CourseAdminRepository.refreshCourseStats(chapter.courseId);
   return { id: chapterId, deleted: true };
 };
 
@@ -672,7 +641,7 @@ const buildLectureCreateValues = async (
 ) => {
   const chapter = await ensureChapter(chapterId);
   const subject = await ensureSubject(chapter.subjectId);
-  const duplicate = await AdminRepository.findLectureBySectionAndNumber(
+  const duplicate = await CourseAdminRepository.findLectureBySectionAndNumber(
     chapterId,
     input.lectureNumber,
     false
@@ -725,10 +694,10 @@ export const createLectureService = async (
   assertAdminPermission(admin, "course:manage");
   const values = await buildLectureCreateValues(chapterId, input);
   const lecture = await runDb(
-    () => AdminRepository.createLecture(values),
+    () => CourseAdminRepository.createLecture(values),
     "Lecture"
   );
-  await AdminRepository.refreshCourseStats(lecture.courseId);
+  await CourseAdminRepository.refreshCourseStats(lecture.courseId);
   return lecture;
 };
 
@@ -739,7 +708,7 @@ export const updateLectureService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const existing = await AdminRepository.findLectureById(lectureId);
+  const existing = await CourseAdminRepository.findLectureById(lectureId);
   if (!existing) throw new AppHttpError(404, "Lecture not found");
 
   let values: Record<string, unknown>;
@@ -805,7 +774,7 @@ export const updateLectureService = async (
     typeof values.lectureNumber === "number" &&
     values.lectureNumber !== existing.lectureNumber
   ) {
-    const duplicate = await AdminRepository.findLectureBySectionAndNumber(
+    const duplicate = await CourseAdminRepository.findLectureBySectionAndNumber(
       existing.sectionId,
       values.lectureNumber,
       false
@@ -819,11 +788,11 @@ export const updateLectureService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateLecture(lectureId, values),
+    () => CourseAdminRepository.updateLecture(lectureId, values),
     "Lecture"
   );
   if (!updated) throw new AppHttpError(404, "Lecture not found");
-  await AdminRepository.refreshCourseStats(existing.courseId);
+  await CourseAdminRepository.refreshCourseStats(existing.courseId);
   return updated;
 };
 
@@ -832,12 +801,12 @@ export const deleteLectureService = async (
   lectureId: string
 ) => {
   assertAdminPermission(admin, "course:manage");
-  const lecture = await AdminRepository.findLectureById(lectureId);
+  const lecture = await CourseAdminRepository.findLectureById(lectureId);
   if (!lecture) throw new AppHttpError(404, "Lecture not found");
 
-  await AdminRepository.softDeleteLecture(lectureId);
-  await AdminRepository.softDeleteMaterialsByLesson(lectureId);
-  await AdminRepository.refreshCourseStats(lecture.courseId);
+  await CourseAdminRepository.softDeleteLecture(lectureId);
+  await CourseAdminRepository.softDeleteMaterialsByLesson(lectureId);
+  await CourseAdminRepository.refreshCourseStats(lecture.courseId);
   return { id: lectureId, deleted: true };
 };
 
@@ -861,7 +830,7 @@ const resolveMaterialHierarchy = async (
     input.lessonId !== undefined ? input.lessonId : existing?.lessonId ?? null;
 
   if (lessonId) {
-    const lecture = await AdminRepository.findLectureById(lessonId);
+    const lecture = await CourseAdminRepository.findLectureById(lessonId);
     if (!lecture || lecture.courseId !== courseId) {
       throw new AppHttpError(400, "lessonId does not belong to this course");
     }
@@ -874,7 +843,7 @@ const resolveMaterialHierarchy = async (
     sectionId = lecture.sectionId;
     subjectId = lecture.subjectId;
   } else if (sectionId) {
-    const chapter = await AdminRepository.findChapterById(sectionId);
+    const chapter = await CourseAdminRepository.findChapterById(sectionId);
     if (!chapter || chapter.courseId !== courseId) {
       throw new AppHttpError(400, "sectionId does not belong to this course");
     }
@@ -883,7 +852,7 @@ const resolveMaterialHierarchy = async (
     }
     subjectId = chapter.subjectId;
   } else if (subjectId) {
-    const subject = await AdminRepository.findSubjectById(subjectId);
+    const subject = await CourseAdminRepository.findSubjectById(subjectId);
     if (!subject || subject.courseId !== courseId) {
       throw new AppHttpError(400, "subjectId does not belong to this course");
     }
@@ -941,7 +910,7 @@ export const createMaterialService = async (
 ) => {
   assertAdminPermission(admin, "material:manage");
   const values = await buildMaterialCreateValues(courseId, input);
-  return runDb(() => AdminRepository.createMaterial(values), "Material");
+  return runDb(() => CourseAdminRepository.createMaterial(values), "Material");
 };
 
 export const updateMaterialService = async (
@@ -951,7 +920,7 @@ export const updateMaterialService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "material:manage");
-  const existing = await AdminRepository.findMaterialById(materialId);
+  const existing = await CourseAdminRepository.findMaterialById(materialId);
   if (!existing) throw new AppHttpError(404, "Material not found");
 
   let values: Record<string, unknown>;
@@ -994,7 +963,7 @@ export const updateMaterialService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateMaterial(materialId, values),
+    () => CourseAdminRepository.updateMaterial(materialId, values),
     "Material"
   );
   if (!updated) throw new AppHttpError(404, "Material not found");
@@ -1006,9 +975,9 @@ export const deleteMaterialService = async (
   materialId: string
 ) => {
   assertAdminPermission(admin, "material:manage");
-  const material = await AdminRepository.findMaterialById(materialId);
+  const material = await CourseAdminRepository.findMaterialById(materialId);
   if (!material) throw new AppHttpError(404, "Material not found");
-  await AdminRepository.softDeleteMaterial(materialId);
+  await CourseAdminRepository.softDeleteMaterial(materialId);
   return { id: materialId, deleted: true };
 };
 
@@ -1035,7 +1004,7 @@ export const createFacultyService = async (
 ) => {
   assertAdminPermission(admin, "faculty:manage");
   return runDb(
-    () => AdminRepository.createFaculty(buildFacultyCreateValues(input)),
+    () => CourseAdminRepository.createFaculty(buildFacultyCreateValues(input)),
     "Faculty"
   );
 };
@@ -1047,7 +1016,7 @@ export const updateFacultyService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "faculty:manage");
-  const existing = await AdminRepository.findFacultyById(facultyId);
+  const existing = await CourseAdminRepository.findFacultyById(facultyId);
   if (!existing) throw new AppHttpError(404, "Faculty not found");
 
   let values: Record<string, unknown>;
@@ -1084,7 +1053,7 @@ export const updateFacultyService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateFaculty(facultyId, values),
+    () => CourseAdminRepository.updateFaculty(facultyId, values),
     "Faculty"
   );
   if (!updated) throw new AppHttpError(404, "Faculty not found");
@@ -1096,22 +1065,22 @@ export const deleteFacultyService = async (
   facultyId: string
 ) => {
   assertAdminPermission(admin, "faculty:manage");
-  const faculty = await AdminRepository.findFacultyById(facultyId);
+  const faculty = await CourseAdminRepository.findFacultyById(facultyId);
   if (!faculty) throw new AppHttpError(404, "Faculty not found");
 
-  await AdminRepository.softDeleteFaculty(facultyId);
+  await CourseAdminRepository.softDeleteFaculty(facultyId);
   await Promise.all([
-    AdminRepository.setSubjectFacultyNull(facultyId),
-    AdminRepository.setLessonFacultyNull(facultyId),
-    AdminRepository.setTimetableFacultyNull(facultyId),
-    AdminRepository.hardDeleteCourseFacultiesByFaculty(facultyId),
+    CourseAdminRepository.setSubjectFacultyNull(facultyId),
+    CourseAdminRepository.setLessonFacultyNull(facultyId),
+    CourseAdminRepository.setTimetableFacultyNull(facultyId),
+    CourseAdminRepository.hardDeleteCourseFacultiesByFaculty(facultyId),
   ]);
   return { id: facultyId, deleted: true };
 };
 
 export const listFacultiesService = async (admin: AdminContext) => {
   assertAdminPermission(admin, "faculty:manage");
-  return AdminRepository.listFaculties();
+  return CourseAdminRepository.listFaculties();
 };
 
 /// Course faculty assignments
@@ -1124,7 +1093,7 @@ export const createCourseFacultyService = async (
   assertAdminPermission(admin, "faculty:manage");
   await ensureCourse(courseId);
   await ensureFaculty(input.facultyId);
-  const existing = await AdminRepository.findCourseFacultyByCourseAndFaculty(
+  const existing = await CourseAdminRepository.findCourseFacultyByCourseAndFaculty(
     courseId,
     input.facultyId,
     true
@@ -1133,7 +1102,7 @@ export const createCourseFacultyService = async (
     throw new AppHttpError(409, "Faculty is already assigned to this course");
   }
   if (existing?.deletedAt) {
-    return AdminRepository.updateCourseFaculty(existing.id, {
+    return CourseAdminRepository.updateCourseFaculty(existing.id, {
       deletedAt: null,
       role: optionalText(input.role, "role", 100, "Faculty"),
       displayOrder: input.displayOrder ?? 0,
@@ -1141,7 +1110,7 @@ export const createCourseFacultyService = async (
   }
   return runDb(
     () =>
-      AdminRepository.createCourseFaculty({
+      CourseAdminRepository.createCourseFaculty({
         courseId,
         facultyId: input.facultyId,
         role: optionalText(input.role, "role", 100, "Faculty"),
@@ -1158,7 +1127,7 @@ export const updateCourseFacultyService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "faculty:manage");
-  const existing = await AdminRepository.findCourseFacultyById(assignmentId);
+  const existing = await CourseAdminRepository.findCourseFacultyById(assignmentId);
   if (!existing) {
     throw new AppHttpError(404, "Course faculty assignment not found");
   }
@@ -1170,7 +1139,7 @@ export const updateCourseFacultyService = async (
   if (replace || input.displayOrder !== undefined) {
     values.displayOrder = input.displayOrder ?? 0;
   }
-  const updated = await AdminRepository.updateCourseFaculty(
+  const updated = await CourseAdminRepository.updateCourseFaculty(
     assignmentId,
     values
   );
@@ -1185,11 +1154,11 @@ export const deleteCourseFacultyService = async (
   assignmentId: string
 ) => {
   assertAdminPermission(admin, "faculty:manage");
-  const existing = await AdminRepository.findCourseFacultyById(assignmentId);
+  const existing = await CourseAdminRepository.findCourseFacultyById(assignmentId);
   if (!existing) {
     throw new AppHttpError(404, "Course faculty assignment not found");
   }
-  await AdminRepository.hardDeleteCourseFaculty(assignmentId);
+  await CourseAdminRepository.hardDeleteCourseFaculty(assignmentId);
   return { id: assignmentId, deleted: true };
 };
 
@@ -1229,7 +1198,7 @@ export const createTimetableService = async (
 ) => {
   assertAdminPermission(admin, "timetable:manage");
   const values = await buildTimetableCreateValues(courseId, input);
-  return runDb(() => AdminRepository.createTimetable(values), "Timetable session");
+  return runDb(() => CourseAdminRepository.createTimetable(values), "Timetable session");
 };
 
 export const updateTimetableService = async (
@@ -1239,7 +1208,7 @@ export const updateTimetableService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "timetable:manage");
-  const existing = await AdminRepository.findTimetableById(sessionId);
+  const existing = await CourseAdminRepository.findTimetableById(sessionId);
   if (!existing) throw new AppHttpError(404, "Timetable session not found");
 
   let values: Record<string, unknown>;
@@ -1301,7 +1270,7 @@ export const updateTimetableService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateTimetable(sessionId, values),
+    () => CourseAdminRepository.updateTimetable(sessionId, values),
     "Timetable session"
   );
   if (!updated) throw new AppHttpError(404, "Timetable session not found");
@@ -1313,9 +1282,9 @@ export const deleteTimetableService = async (
   sessionId: string
 ) => {
   assertAdminPermission(admin, "timetable:manage");
-  const existing = await AdminRepository.findTimetableById(sessionId);
+  const existing = await CourseAdminRepository.findTimetableById(sessionId);
   if (!existing) throw new AppHttpError(404, "Timetable session not found");
-  await AdminRepository.softDeleteTimetable(sessionId);
+  await CourseAdminRepository.softDeleteTimetable(sessionId);
   return { id: sessionId, deleted: true };
 };
 
@@ -1326,7 +1295,7 @@ const buildCouponCreateValues = async (
   excludeId?: string
 ) => {
   const code = requiredText(input.code, "code", 50).toUpperCase();
-  const duplicate = await AdminRepository.findCouponByCode(code, true);
+  const duplicate = await CourseAdminRepository.findCouponByCode(code, true);
   if (duplicate && duplicate.id !== excludeId) {
     throw new AppHttpError(409, "Coupon code already exists");
   }
@@ -1387,7 +1356,7 @@ export const createCouponService = async (
   assertAdminPermission(admin, "pricing:manage");
   const values = await buildCouponCreateValues(input);
   const coupon = await runDb(
-    () => AdminRepository.createCoupon(values),
+    () => CourseAdminRepository.createCoupon(values),
     "Coupon"
   );
   return formatCoupon(coupon);
@@ -1400,7 +1369,7 @@ export const updateCouponService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "pricing:manage");
-  const existing = await AdminRepository.findCouponById(couponId);
+  const existing = await CourseAdminRepository.findCouponById(couponId);
   if (!existing) throw new AppHttpError(404, "Coupon not found");
 
   let values: Record<string, unknown>;
@@ -1416,7 +1385,7 @@ export const updateCouponService = async (
     values = {};
     if (patch.code !== undefined) {
       const code = requiredText(patch.code, "code", 50).toUpperCase();
-      const duplicate = await AdminRepository.findCouponByCode(code, true);
+      const duplicate = await CourseAdminRepository.findCouponByCode(code, true);
       if (duplicate && duplicate.id !== existing.id) {
         throw new AppHttpError(409, "Coupon code already exists");
       }
@@ -1500,7 +1469,7 @@ export const updateCouponService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateCoupon(couponId, values),
+    () => CourseAdminRepository.updateCoupon(couponId, values),
     "Coupon"
   );
   if (!updated) throw new AppHttpError(404, "Coupon not found");
@@ -1512,9 +1481,9 @@ export const deleteCouponService = async (
   couponId: string
 ) => {
   assertAdminPermission(admin, "pricing:manage");
-  const existing = await AdminRepository.findCouponById(couponId);
+  const existing = await CourseAdminRepository.findCouponById(couponId);
   if (!existing) throw new AppHttpError(404, "Coupon not found");
-  await AdminRepository.softDeleteCoupon(couponId);
+  await CourseAdminRepository.softDeleteCoupon(couponId);
   return { id: couponId, deleted: true };
 };
 
@@ -1528,7 +1497,7 @@ const buildBatchCreateValues = async (
   const code = input.code
     ? normalizeCode(input.code)
     : normalizeCode(slugify(name, 50).replace(/-/g, "_"));
-  const duplicate = await AdminRepository.findBatchByCode(code, true);
+  const duplicate = await CourseAdminRepository.findBatchByCode(code, true);
   if (duplicate && duplicate.id !== excludeId) {
     throw new AppHttpError(409, "Batch code already exists");
   }
@@ -1554,7 +1523,7 @@ export const createBatchService = async (
 ) => {
   assertAdminPermission(admin, "batch:manage");
   const values = await buildBatchCreateValues(input);
-  return runDb(() => AdminRepository.createBatch(values), "Batch");
+  return runDb(() => CourseAdminRepository.createBatch(values), "Batch");
 };
 
 export const updateBatchService = async (
@@ -1564,7 +1533,7 @@ export const updateBatchService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "batch:manage");
-  const existing = await AdminRepository.findBatchById(batchId);
+  const existing = await CourseAdminRepository.findBatchById(batchId);
   if (!existing) throw new AppHttpError(404, "Batch not found");
 
   let values: Record<string, unknown>;
@@ -1583,7 +1552,7 @@ export const updateBatchService = async (
     }
     if (patch.code !== undefined) {
       const code = normalizeCode(patch.code);
-      const duplicate = await AdminRepository.findBatchByCode(code, true);
+      const duplicate = await CourseAdminRepository.findBatchByCode(code, true);
       if (duplicate && duplicate.id !== existing.id) {
         throw new AppHttpError(409, "Batch code already exists");
       }
@@ -1611,7 +1580,7 @@ export const updateBatchService = async (
   }
 
   const updated = await runDb(
-    () => AdminRepository.updateBatch(batchId, values),
+    () => CourseAdminRepository.updateBatch(batchId, values),
     "Batch"
   );
   if (!updated) throw new AppHttpError(404, "Batch not found");
@@ -1623,12 +1592,12 @@ export const deleteBatchService = async (
   batchId: string
 ) => {
   assertAdminPermission(admin, "batch:manage");
-  const existing = await AdminRepository.findBatchById(batchId);
+  const existing = await CourseAdminRepository.findBatchById(batchId);
   if (!existing) throw new AppHttpError(404, "Batch not found");
-  await AdminRepository.softDeleteBatch(batchId);
+  await CourseAdminRepository.softDeleteBatch(batchId);
   await Promise.all([
-    AdminRepository.hardDeleteBatchCoursesByBatch(batchId),
-    AdminRepository.clearBatchFromEnrollments(batchId),
+    CourseAdminRepository.hardDeleteBatchCoursesByBatch(batchId),
+    CourseAdminRepository.clearBatchFromEnrollments(batchId),
   ]);
   return { id: batchId, deleted: true };
 };
@@ -1641,7 +1610,7 @@ export const createBatchCourseService = async (
   assertAdminPermission(admin, "batch:manage");
   await ensureBatch(batchId);
   await ensureCourse(input.courseId);
-  const existing = await AdminRepository.findBatchCourse(
+  const existing = await CourseAdminRepository.findBatchCourse(
     batchId,
     input.courseId
   );
@@ -1650,7 +1619,7 @@ export const createBatchCourseService = async (
   }
   return runDb(
     () =>
-      AdminRepository.createBatchCourse({
+      CourseAdminRepository.createBatchCourse({
         batchId,
         courseId: input.courseId,
         displayOrder: input.displayOrder ?? 0,
@@ -1666,10 +1635,10 @@ export const updateBatchCourseService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "batch:manage");
-  const existing = await AdminRepository.findBatchCourseById(batchCourseId);
+  const existing = await CourseAdminRepository.findBatchCourseById(batchCourseId);
   if (!existing) throw new AppHttpError(404, "Batch course link not found");
   ensurePatchNotEmpty(input as Record<string, unknown>);
-  const updated = await AdminRepository.updateBatchCourse(batchCourseId, {
+  const updated = await CourseAdminRepository.updateBatchCourse(batchCourseId, {
     displayOrder: replace ? input.displayOrder ?? 0 : input.displayOrder,
   });
   if (!updated) throw new AppHttpError(404, "Batch course link not found");
@@ -1681,19 +1650,19 @@ export const deleteBatchCourseService = async (
   batchCourseId: string
 ) => {
   assertAdminPermission(admin, "batch:manage");
-  const existing = await AdminRepository.findBatchCourseById(batchCourseId);
+  const existing = await CourseAdminRepository.findBatchCourseById(batchCourseId);
   if (!existing) throw new AppHttpError(404, "Batch course link not found");
-  await AdminRepository.hardDeleteBatchCourse(batchCourseId);
+  await CourseAdminRepository.hardDeleteBatchCourse(batchCourseId);
   return { id: batchCourseId, deleted: true };
 };
 
 export const listBatchesService = async (admin: AdminContext) => {
   assertAdminPermission(admin, "batch:manage");
-  const rows = await AdminRepository.listBatches();
+  const rows = await CourseAdminRepository.listBatches();
   const links = await Promise.all(
     rows.map(async (batch) => ({
       batchId: batch.id,
-      courses: await AdminRepository.listBatchCourses(batch.id),
+      courses: await CourseAdminRepository.listBatchCourses(batch.id),
     }))
   );
   const linksByBatch = new Map(links.map((item) => [item.batchId, item.courses]));
@@ -1712,7 +1681,7 @@ const resolveEnrollmentBatch = async (
   if (batchId === undefined) return undefined;
   if (batchId === null) return null;
   await ensureBatch(batchId);
-  const link = await AdminRepository.findBatchCourse(batchId, courseId);
+  const link = await CourseAdminRepository.findBatchCourse(batchId, courseId);
   if (!link) {
     throw new AppHttpError(400, "Batch is not linked to this course");
   }
@@ -1726,7 +1695,7 @@ const resolveEnrollmentPaymentOrder = async (
 ) => {
   if (paymentOrderId === undefined) return undefined;
   if (paymentOrderId === null) return null;
-  const order = await AdminRepository.findPaymentOrderById(paymentOrderId);
+  const order = await PaymentAdminRepository.findPaymentOrderById(paymentOrderId);
   if (!order) throw new AppHttpError(404, "Payment order not found");
   if (order.userId !== userId || order.courseId !== courseId) {
     throw new AppHttpError(
@@ -1758,13 +1727,13 @@ export const createEnrollmentService = async (
   input: EnrollmentCreateBody
 ) => {
   assertAdminPermission(admin, "enrollment:manage");
-  const user = await AdminRepository.findUserById(input.userId);
+  const user = await CourseAdminRepository.findUserById(input.userId);
   if (!user) throw new AppHttpError(404, "User not found");
   if (user.status && user.status !== "ACTIVE") {
     throw new AppHttpError(400, "User account is not active");
   }
   const course = await ensureCourse(input.courseId);
-  const existing = await AdminRepository.findEnrollmentByUserAndCourse(
+  const existing = await CourseAdminRepository.findEnrollmentByUserAndCourse(
     input.userId,
     input.courseId,
     true
@@ -1793,7 +1762,7 @@ export const createEnrollmentService = async (
   assertDateRange(validFrom, validUntil, "validFrom", "validUntil");
   const totalLecturesCount =
     input.totalLecturesCount ??
-    (await AdminRepository.countActiveLessons(course.id));
+    (await CourseAdminRepository.countActiveLessons(course.id));
   const completedLecturesCount = Math.min(
     input.completedLecturesCount ?? 0,
     totalLecturesCount
@@ -1806,7 +1775,7 @@ export const createEnrollmentService = async (
 
   let lastWatchedLessonId: string | null = null;
   if (input.lastWatchedLessonId) {
-    const lecture = await AdminRepository.findLectureById(
+    const lecture = await CourseAdminRepository.findLectureById(
       input.lastWatchedLessonId
     );
     if (!lecture || lecture.courseId !== course.id) {
@@ -1834,22 +1803,22 @@ export const createEnrollmentService = async (
   };
 
   if (existing?.deletedAt) {
-    const restored = await AdminRepository.updateEnrollment(existing.id, {
+    const restored = await CourseAdminRepository.updateEnrollment(existing.id, {
       ...values,
       deletedAt: null,
     });
     if (status === "ACTIVE" && validUntil > now()) {
-      await AdminRepository.incrementEnrolledCount(course.id);
+      await CourseAdminRepository.incrementEnrolledCount(course.id);
     }
     return restored;
   }
 
   const enrollment = await runDb(
-    () => AdminRepository.createEnrollment(values),
+    () => CourseAdminRepository.createEnrollment(values),
     "Enrollment"
   );
   if (status === "ACTIVE" && validUntil > now()) {
-    await AdminRepository.incrementEnrolledCount(course.id);
+    await CourseAdminRepository.incrementEnrolledCount(course.id);
   }
   return enrollment;
 };
@@ -1861,7 +1830,7 @@ export const updateEnrollmentService = async (
   replace: boolean
 ) => {
   assertAdminPermission(admin, "enrollment:manage");
-  const existing = await AdminRepository.findEnrollmentById(enrollmentId);
+  const existing = await CourseAdminRepository.findEnrollmentById(enrollmentId);
   if (!existing) throw new AppHttpError(404, "Enrollment not found");
   const course = await ensureCourse(existing.courseId);
 
@@ -1910,7 +1879,7 @@ export const updateEnrollmentService = async (
   if (replace || input.totalLecturesCount !== undefined) {
     values.totalLecturesCount =
       input.totalLecturesCount ??
-      (await AdminRepository.countActiveLessons(existing.courseId));
+      (await CourseAdminRepository.countActiveLessons(existing.courseId));
   }
   if (replace || input.completedLecturesCount !== undefined) {
     values.completedLecturesCount = input.completedLecturesCount ?? 0;
@@ -1922,7 +1891,7 @@ export const updateEnrollmentService = async (
     if (input.lastWatchedLessonId === null || input.lastWatchedLessonId === undefined) {
       values.lastWatchedLessonId = null;
     } else {
-      const lecture = await AdminRepository.findLectureById(
+      const lecture = await CourseAdminRepository.findLectureById(
         input.lastWatchedLessonId
       );
       if (!lecture || lecture.courseId !== existing.courseId) {
@@ -1946,13 +1915,13 @@ export const updateEnrollmentService = async (
     (values.validUntil as Date | undefined) ?? existing.validUntil;
   const willBeActive = updatedStatus === "ACTIVE" && updatedValidUntil > now();
 
-  const updated = await AdminRepository.updateEnrollment(enrollmentId, values);
+  const updated = await CourseAdminRepository.updateEnrollment(enrollmentId, values);
   if (!updated) throw new AppHttpError(404, "Enrollment not found");
 
   if (!wasActive && willBeActive) {
-    await AdminRepository.incrementEnrolledCount(existing.courseId);
+    await CourseAdminRepository.incrementEnrolledCount(existing.courseId);
   } else if (wasActive && !willBeActive) {
-    await AdminRepository.decrementEnrolledCount(existing.courseId);
+    await CourseAdminRepository.decrementEnrolledCount(existing.courseId);
   }
 
   return updated;
@@ -1963,11 +1932,11 @@ export const deleteEnrollmentService = async (
   enrollmentId: string
 ) => {
   assertAdminPermission(admin, "enrollment:manage");
-  const existing = await AdminRepository.findEnrollmentById(enrollmentId);
+  const existing = await CourseAdminRepository.findEnrollmentById(enrollmentId);
   if (!existing) throw new AppHttpError(404, "Enrollment not found");
-  await AdminRepository.softDeleteEnrollment(enrollmentId);
+  await CourseAdminRepository.softDeleteEnrollment(enrollmentId);
   if (existing.status === "ACTIVE" && existing.validUntil > now()) {
-    await AdminRepository.decrementEnrolledCount(existing.courseId);
+    await CourseAdminRepository.decrementEnrolledCount(existing.courseId);
   }
   return { id: enrollmentId, deleted: true };
 };
@@ -1977,361 +1946,5 @@ export const listEnrollmentsService = async (
   filters: { userId?: string; courseId?: string; batchId?: string }
 ) => {
   assertAdminPermission(admin, "enrollment:manage");
-  return AdminRepository.listEnrollments(filters);
-};
-
-/// Payment orders
-
-const buildPaymentOrderCreateValues = async (input: PaymentOrderCreateBody) => {
-  const user = await AdminRepository.findUserById(input.userId);
-  if (!user) throw new AppHttpError(404, "User not found");
-  const course = await ensureCourse(input.courseId);
-
-  const orderNumber = input.orderNumber
-    ? requiredText(input.orderNumber, "orderNumber", 64)
-    : generateOrderNumber();
-  const duplicate = await AdminRepository.findPaymentOrderByNumber(
-    orderNumber,
-    true
-  );
-  if (duplicate) throw new AppHttpError(409, "Order number already exists");
-
-  const medium = normalizeMediumForCourse(course, input.medium);
-  let couponId: string | null = input.couponId ?? null;
-  let couponCode: string | null = input.couponCode
-    ? requiredText(input.couponCode, "couponCode", 50).toUpperCase()
-    : null;
-  if (couponId) {
-    const coupon = await AdminRepository.findCouponById(couponId);
-    if (!coupon) throw new AppHttpError(404, "Coupon not found");
-    if (coupon.courseId && coupon.courseId !== course.id) {
-      throw new AppHttpError(400, "Coupon is not valid for this course");
-    }
-    couponCode = coupon.code;
-  } else if (couponCode) {
-    const coupon = await AdminRepository.findCouponByCode(couponCode, true);
-    if (coupon) couponId = coupon.id;
-  }
-
-  const baseAmountPaise =
-    input.baseAmount !== undefined
-      ? toPaise(input.baseAmount, "baseAmount")
-      : Math.max(course.originalPricePaise, course.pricePaise);
-  const courseDiscountPaise =
-    input.courseDiscount !== undefined
-      ? toPaise(input.courseDiscount, "courseDiscount")
-      : Math.max(
-          0,
-          baseAmountPaise - (course.isFree ? 0 : course.pricePaise)
-        );
-  const couponDiscountPaise =
-    input.couponDiscount !== undefined
-      ? toPaise(input.couponDiscount, "couponDiscount")
-      : 0;
-  const computedFinal = Math.max(
-    0,
-    baseAmountPaise - courseDiscountPaise - couponDiscountPaise
-  );
-  const finalAmountPaise =
-    input.finalAmount !== undefined
-      ? toPaise(input.finalAmount, "finalAmount")
-      : computedFinal;
-  if (finalAmountPaise !== computedFinal) {
-    throw new AppHttpError(
-      400,
-      "finalAmount must equal baseAmount - courseDiscount - couponDiscount"
-    );
-  }
-
-  const status = input.status ?? "PENDING";
-  const paidAt =
-    parseOptionalDate(input.paidAt, "paidAt") ??
-    (status === "SUCCESS" ? now() : null);
-  const receiptNumber =
-    input.receiptNumber ?? (status === "SUCCESS" ? generateReceiptNumber() : null);
-
-  return {
-    orderNumber,
-    userId: user.id,
-    courseId: course.id,
-    couponId,
-    couponCode,
-    medium,
-    paymentMethod: input.paymentMethod,
-    provider: optionalText(input.provider, "provider", 50, "manual"),
-    providerOrderId: input.providerOrderId ?? null,
-    providerPaymentId: input.providerPaymentId ?? null,
-    providerSignature: input.providerSignature ?? null,
-    currency: normalizeCurrency(input.currency, course.currency),
-    baseAmountPaise,
-    courseDiscountPaise,
-    couponDiscountPaise,
-    finalAmountPaise,
-    expectedTotalAmountPaise:
-      input.expectedTotalAmount === undefined ||
-      input.expectedTotalAmount === null
-        ? null
-        : toPaise(input.expectedTotalAmount, "expectedTotalAmount"),
-    status,
-    receiptNumber,
-    failureReason: input.failureReason ?? null,
-    paidAt,
-    gatewayResponse: input.gatewayResponse ?? null,
-    metadata: input.metadata ?? null,
-  };
-};
-
-export const createPaymentOrderService = async (
-  admin: AdminContext,
-  input: PaymentOrderCreateBody
-) => {
-  assertAdminPermission(admin, "payment:manage");
-  const values = await buildPaymentOrderCreateValues(input);
-  const order = await runDb(
-    () => AdminRepository.createPaymentOrder(values),
-    "Payment order"
-  );
-
-  if (order.status === "SUCCESS") {
-    const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
-      orderId: order.id,
-      receiptNumber: order.receiptNumber ?? generateReceiptNumber(),
-      provider: order.provider,
-      providerOrderId: order.providerOrderId,
-      providerPaymentId: order.providerPaymentId,
-      providerSignature: order.providerSignature,
-      gatewayResponse: order.gatewayResponse ?? undefined,
-    });
-    return {
-      order: formatPaymentOrder(finalized.order),
-      enrollment: finalized.enrollment,
-    };
-  }
-
-  return { order: formatPaymentOrder(order), enrollment: null };
-};
-
-export const updatePaymentOrderService = async (
-  admin: AdminContext,
-  orderId: string,
-  input: PaymentOrderPatchBody,
-  replace: boolean
-) => {
-  assertAdminPermission(admin, "payment:manage");
-  const existing = await AdminRepository.findPaymentOrderById(orderId);
-  if (!existing) throw new AppHttpError(404, "Payment order not found");
-  ensurePatchNotEmpty(input as Record<string, unknown>);
-
-  if (existing.status === "SUCCESS") {
-    if (input.status !== undefined && input.status !== "SUCCESS") {
-      throw new AppHttpError(
-        409,
-        "A successful payment order cannot be moved to another status"
-      );
-    }
-    if (
-      input.baseAmount !== undefined ||
-      input.courseDiscount !== undefined ||
-      input.couponDiscount !== undefined ||
-      input.finalAmount !== undefined
-    ) {
-      throw new AppHttpError(
-        409,
-        "Amounts of a successful payment order cannot be changed"
-      );
-    }
-  }
-
-  const course = await ensureCourse(existing.courseId);
-  const values: Record<string, unknown> = {};
-  if (replace || input.paymentMethod !== undefined) {
-    values.paymentMethod = input.paymentMethod ?? existing.paymentMethod;
-  }
-  if (replace || input.medium !== undefined) {
-    values.medium = normalizeMediumForCourse(course, input.medium);
-  }
-  if (replace || input.provider !== undefined) {
-    values.provider = optionalText(
-      input.provider,
-      "provider",
-      50,
-      "manual"
-    );
-  }
-  if (replace || input.providerOrderId !== undefined) {
-    values.providerOrderId = input.providerOrderId ?? null;
-  }
-  if (replace || input.providerPaymentId !== undefined) {
-    values.providerPaymentId = input.providerPaymentId ?? null;
-  }
-  if (replace || input.providerSignature !== undefined) {
-    values.providerSignature = input.providerSignature ?? null;
-  }
-  if (replace || input.currency !== undefined) {
-    values.currency = normalizeCurrency(input.currency, existing.currency);
-  }
-
-  const baseAmountPaise =
-    input.baseAmount !== undefined
-      ? toPaise(input.baseAmount, "baseAmount")
-      : existing.baseAmountPaise;
-  const courseDiscountPaise =
-    input.courseDiscount !== undefined
-      ? toPaise(input.courseDiscount, "courseDiscount")
-      : existing.courseDiscountPaise;
-  const couponDiscountPaise =
-    input.couponDiscount !== undefined
-      ? toPaise(input.couponDiscount, "couponDiscount")
-      : existing.couponDiscountPaise;
-  const computedFinal = Math.max(
-    0,
-    baseAmountPaise - courseDiscountPaise - couponDiscountPaise
-  );
-  const finalAmountPaise =
-    input.finalAmount !== undefined
-      ? toPaise(input.finalAmount, "finalAmount")
-      : existing.finalAmountPaise;
-  if (finalAmountPaise !== computedFinal) {
-    throw new AppHttpError(
-      400,
-      "finalAmount must equal baseAmount - courseDiscount - couponDiscount"
-    );
-  }
-  if (
-    replace ||
-    input.baseAmount !== undefined ||
-    input.courseDiscount !== undefined ||
-    input.couponDiscount !== undefined ||
-    input.finalAmount !== undefined
-  ) {
-    values.baseAmountPaise = baseAmountPaise;
-    values.courseDiscountPaise = courseDiscountPaise;
-    values.couponDiscountPaise = couponDiscountPaise;
-    values.finalAmountPaise = finalAmountPaise;
-  }
-  if (replace || input.expectedTotalAmount !== undefined) {
-    values.expectedTotalAmountPaise =
-      input.expectedTotalAmount === undefined ||
-      input.expectedTotalAmount === null
-        ? null
-        : toPaise(input.expectedTotalAmount, "expectedTotalAmount");
-  }
-  if (replace || input.receiptNumber !== undefined) {
-    values.receiptNumber = input.receiptNumber ?? null;
-  }
-  if (replace || input.failureReason !== undefined) {
-    values.failureReason = input.failureReason ?? null;
-  }
-  if (replace || input.paidAt !== undefined) {
-    values.paidAt = parseOptionalDate(input.paidAt, "paidAt") ?? null;
-  }
-  if (replace || input.gatewayResponse !== undefined) {
-    values.gatewayResponse = input.gatewayResponse ?? null;
-  }
-  if (replace || input.metadata !== undefined) {
-    values.metadata = input.metadata ?? null;
-  }
-
-  if (input.status === "SUCCESS" && existing.status !== "SUCCESS") {
-    const receiptNumber =
-      input.receiptNumber ?? generateReceiptNumber();
-    const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
-      orderId: existing.id,
-      receiptNumber,
-      provider:
-        optionalText(input.provider, "provider", 50, existing.provider) ||
-        existing.provider,
-      providerOrderId: input.providerOrderId ?? existing.providerOrderId,
-      providerPaymentId: input.providerPaymentId ?? existing.providerPaymentId,
-      providerSignature:
-        input.providerSignature ?? existing.providerSignature,
-      gatewayResponse: input.gatewayResponse ?? existing.gatewayResponse ?? undefined,
-    });
-    return {
-      order: formatPaymentOrder(finalized.order),
-      enrollment: finalized.enrollment,
-    };
-  }
-
-  if (input.status !== undefined && input.status !== "SUCCESS") {
-    values.status = input.status;
-    if (input.status === "FAILED" || input.status === "CANCELLED") {
-      values.paidAt = null;
-    }
-  }
-
-  const updated = await runDb(
-    () => AdminRepository.updatePaymentOrder(orderId, values),
-    "Payment order"
-  );
-  if (!updated) throw new AppHttpError(404, "Payment order not found");
-  return { order: formatPaymentOrder(updated), enrollment: null };
-};
-
-export const verifyPaymentOrderService = async (
-  admin: AdminContext,
-  orderId: string,
-  input: PaymentOrderVerifyBody
-) => {
-  assertAdminPermission(admin, "payment:manage");
-  const order = await AdminRepository.findPaymentOrderById(orderId);
-  if (!order) throw new AppHttpError(404, "Payment order not found");
-
-  if (order.status === "SUCCESS") {
-    const enrollment = await AdminRepository.findEnrollmentByUserAndCourse(
-      order.userId,
-      order.courseId,
-      false
-    );
-    return { order: formatPaymentOrder(order), enrollment };
-  }
-
-  if (!["CREATED", "PENDING", "FAILED"].includes(order.status)) {
-    throw new AppHttpError(
-      409,
-      `Cannot verify a payment order in ${order.status} status`
-    );
-  }
-
-  const receiptNumber = input.receiptNumber ?? generateReceiptNumber();
-  const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
-    orderId: order.id,
-    receiptNumber,
-    provider: order.provider || "manual",
-    providerOrderId: input.providerOrderId ?? order.providerOrderId,
-    providerPaymentId: input.providerPaymentId ?? order.providerPaymentId,
-    providerSignature: input.providerSignature ?? order.providerSignature,
-    gatewayResponse: input.gatewayResponse ?? order.gatewayResponse ?? undefined,
-  });
-
-  if (input.metadata) {
-    await AdminRepository.updatePaymentOrder(order.id, {
-      metadata: input.metadata,
-    });
-  }
-
-  return {
-    order: formatPaymentOrder(finalized.order),
-    enrollment: finalized.enrollment,
-  };
-};
-
-export const deletePaymentOrderService = async (
-  admin: AdminContext,
-  orderId: string
-) => {
-  assertAdminPermission(admin, "payment:manage");
-  const existing = await AdminRepository.findPaymentOrderById(orderId);
-  if (!existing) throw new AppHttpError(404, "Payment order not found");
-  await AdminRepository.softDeletePaymentOrder(orderId);
-  return { id: orderId, deleted: true };
-};
-
-export const listPaymentOrdersService = async (
-  admin: AdminContext,
-  filters: { userId?: string; courseId?: string; status?: string }
-) => {
-  assertAdminPermission(admin, "payment:manage");
-  const rows = await AdminRepository.listPaymentOrders(filters);
-  return rows.map(formatPaymentOrder);
+  return CourseAdminRepository.listEnrollments(filters);
 };

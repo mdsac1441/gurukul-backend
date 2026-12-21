@@ -1,12 +1,6 @@
 import type { TSchema } from "@sinclair/typebox";
 import { t } from "elysia";
 import {
-  courses,
-  coupons,
-  paymentOrders,
-  type CourseSyllabusUnit,
-} from "../../../databases/postgres/schema";
-import {
   AppHttpError,
   calculateDiscountPercent,
   formatRouteError,
@@ -201,36 +195,6 @@ export const normalizeStringArray = (
   return result;
 };
 
-export const normalizeSyllabus = (
-  value: unknown
-): CourseSyllabusUnit[] => {
-  if (!Array.isArray(value)) {
-    throw new AppHttpError(400, "syllabus must be an array");
-  }
-  if (value.length > 100) {
-    throw new AppHttpError(400, "syllabus must contain at most 100 units");
-  }
-  return value.map((unit, index) => {
-    if (!unit || typeof unit !== "object" || Array.isArray(unit)) {
-      throw new AppHttpError(400, `syllabus[${index}] must be an object`);
-    }
-    const record = unit as Record<string, unknown>;
-    return {
-      title: requiredText(record.title, `syllabus[${index}].title`, 255),
-      description: optionalText(
-        record.description,
-        `syllabus[${index}].description`,
-        2000
-      ),
-      topics: normalizeStringArray(
-        record.topics ?? [],
-        `syllabus[${index}].topics`,
-        { maxItems: 100, maxLength: 500 }
-      ),
-    };
-  });
-};
-
 export const parseOptionalDate = (
   value: unknown,
   field: string
@@ -351,99 +315,3 @@ export const nullableIsoDate = (description: string) =>
   t.Optional(t.Union([isoDate(description), t.Null()], { default: null }));
 
 export type SchemaOf<T extends TSchema> = T;
-
-type CourseRow = typeof courses.$inferSelect;
-type CouponRow = typeof coupons.$inferSelect;
-type PaymentOrderRow = typeof paymentOrders.$inferSelect;
-
-export const formatCourse = (course: CourseRow) => ({
-  id: course.id,
-  slug: course.slug,
-  title: course.title,
-  subtitle: course.subtitle,
-  overview: course.description,
-  thumbnailUrl: course.thumbnailUrl,
-  bannerUrl: course.bannerUrl,
-  category: course.category,
-  classLevel: course.classLevel,
-  board: course.board,
-  language: course.language,
-  mediums: course.mediums,
-  inclusions: course.inclusions,
-  syllabus: course.syllabus,
-  originalPrice: paiseToInr(course.originalPricePaise),
-  price: paiseToInr(course.pricePaise),
-  discountPercent: calculateDiscountPercent(
-    course.originalPricePaise,
-    course.pricePaise
-  ),
-  currency: course.currency,
-  isFree: course.isFree,
-  validityDays: course.validityDays,
-  validUntil: course.validUntil,
-  startDate: course.startDate,
-  endDate: course.endDate,
-  isPopular: course.isPopular,
-  status: course.status,
-  totalLecturesCount: course.totalLecturesCount,
-  totalDurationSec: course.totalDurationSec,
-  rating: course.rating,
-  enrolledCount: course.enrolledCount,
-  createdAt: course.createdAt,
-  updatedAt: course.updatedAt,
-});
-
-export const formatCoupon = (coupon: CouponRow) => ({
-  id: coupon.id,
-  code: coupon.code,
-  courseId: coupon.courseId,
-  description: coupon.description,
-  discountType: coupon.discountType,
-  discountValue:
-    coupon.discountType === "FIXED"
-      ? paiseToInr(coupon.discountValue)
-      : coupon.discountValue,
-  maxDiscount:
-    coupon.maxDiscountPaise === null
-      ? null
-      : paiseToInr(coupon.maxDiscountPaise),
-  minOrderAmount: paiseToInr(coupon.minOrderAmountPaise),
-  maxUses: coupon.maxUses,
-  usedCount: coupon.usedCount,
-  isPublic: coupon.isPublic,
-  isActive: coupon.isActive,
-  startsAt: coupon.startsAt,
-  expiresAt: coupon.expiresAt,
-  createdAt: coupon.createdAt,
-  updatedAt: coupon.updatedAt,
-});
-
-export const formatPaymentOrder = (order: PaymentOrderRow) => ({
-  orderId: order.id,
-  orderNumber: order.orderNumber,
-  userId: order.userId,
-  courseId: order.courseId,
-  couponId: order.couponId,
-  couponCode: order.couponCode,
-  receiptNumber: order.receiptNumber,
-  medium: order.medium,
-  paymentMethod: order.paymentMethod,
-  provider: order.provider,
-  providerOrderId: order.providerOrderId,
-  providerPaymentId: order.providerPaymentId,
-  currency: order.currency,
-  originalAmount: paiseToInr(order.baseAmountPaise),
-  courseDiscountAmount: paiseToInr(order.courseDiscountPaise),
-  couponDiscountAmount: paiseToInr(order.couponDiscountPaise),
-  totalPaidAmount: paiseToInr(order.finalAmountPaise),
-  expectedTotalAmount:
-    order.expectedTotalAmountPaise === null
-      ? null
-      : paiseToInr(order.expectedTotalAmountPaise),
-  status: order.status,
-  failureReason: order.failureReason,
-  paidAt: order.paidAt,
-  metadata: order.metadata,
-  createdAt: order.createdAt,
-  updatedAt: order.updatedAt,
-});
