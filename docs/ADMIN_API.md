@@ -71,7 +71,8 @@ Response `data`:
       "batch:manage",
       "pricing:manage",
       "enrollment:manage",
-      "payment:manage"
+      "payment:manage",
+      "test:manage"
     ]
   },
   "accessToken": "<admin-scoped JWT>",
@@ -115,8 +116,8 @@ The new password must be at least 8 characters and include uppercase, lowercase,
 | Role | Permissions |
 | --- | --- |
 | `USER` | No admin access (`403`) |
-| `ADMIN` | `course:manage`, `faculty:manage`, `timetable:manage`, `material:manage`, `batch:manage`, `pricing:manage` |
-| `SUPER_ADMIN` | All permissions, including `enrollment:manage` and `payment:manage` |
+| `ADMIN` | `course:manage`, `faculty:manage`, `timetable:manage`, `material:manage`, `batch:manage`, `pricing:manage`, `test:manage` |
+| `SUPER_ADMIN` | All permissions, including `enrollment:manage`, `payment:manage` and `test:manage` |
 
 Environment credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD` are checked first. For database-backed admins, the account `status` must be `ACTIVE`, and the admin must have an existing `auths` record with a password (sign up normally or insert one, then promote the user). Promote an existing account directly in Postgres, for example:
 
@@ -141,6 +142,7 @@ After promotion, log in through `POST /api/v1/admin/auth/login`. Changing `admin
 | `batch:manage` | batches, batch-course links |
 | `enrollment:manage` | course enrollments |
 | `payment:manage` | payment orders and manual verification |
+| `test:manage` | practice tests, sections, MCQs, solved PYQ questions, test attempts |
 
 ## Endpoint Reference
 
@@ -203,6 +205,24 @@ After promotion, log in through `POST /api/v1/admin/auth/login`. Changing `admin
 | `PATCH` | `/enrollments/:enrollmentId` | `enrollment:manage` |
 | `PUT` | `/enrollments/:enrollmentId` | `enrollment:manage` |
 | `DELETE` | `/enrollments/:enrollmentId` | `enrollment:manage` |
+| `GET` | `/tests` | `test:manage` |
+| `GET` | `/tests/:testId` | `test:manage` |
+| `POST` | `/tests` | `test:manage` |
+| `PATCH` | `/tests/:testId` | `test:manage` |
+| `PUT` | `/tests/:testId` | `test:manage` |
+| `DELETE` | `/tests/:testId` | `test:manage` |
+| `POST` | `/tests/:testId/sections` | `test:manage` |
+| `PATCH` | `/tests/:testId/sections/:sectionId` | `test:manage` |
+| `DELETE` | `/tests/:testId/sections/:sectionId` | `test:manage` |
+| `POST` | `/tests/:testId/questions` | `test:manage` |
+| `PATCH` | `/tests/:testId/questions/:questionId` | `test:manage` |
+| `DELETE` | `/tests/:testId/questions/:questionId` | `test:manage` |
+| `POST` | `/tests/:testId/solved-questions` | `test:manage` |
+| `PATCH` | `/tests/:testId/solved-questions/:solvedQuestionId` | `test:manage` |
+| `DELETE` | `/tests/:testId/solved-questions/:solvedQuestionId` | `test:manage` |
+| `GET` | `/test-attempts` | `test:manage` |
+| `GET` | `/test-attempts/:attemptId` | `test:manage` |
+| `DELETE` | `/test-attempts/:attemptId` | `test:manage` |
 | `GET` | `/payment-orders` | `payment:manage` |
 | `POST` | `/payment-orders` | `payment:manage` |
 | `PATCH` | `/payment-orders/:orderId` | `payment:manage` |
@@ -472,6 +492,67 @@ Hierarchy rules: a lesson derives its chapter/subject; a chapter derives its sub
 | `lastWatchedAt` | ISO date \| null | no | |
 
 Creating an active enrollment increments the course `enrolledCount`. `GET /enrollments?userId=&courseId=&batchId=` lists enrollments. `PATCH`/`PUT /enrollments/:enrollmentId` update mutable fields (`paymentOrderId`, `batchId`, `medium`, `status`, dates, progress, last-watched fields); `userId`/`courseId` cannot change. Active↔inactive transitions adjust `enrolledCount`. `DELETE` soft-deletes and adjusts `enrolledCount`. Response is the enrollment row (enums and dates as stored).
+
+### Tests & Practice
+
+Practice tests power the mobile `Practice & Tests` area (mock tests, daily quiz and PYQ papers). `GET /tests?search=&type=&status=&subject=&year=&page=&limit=` lists tests in every status. `GET /tests/:testId` returns the full bundle: `{ test, questions, solvedPaperQuestions, attemptsCount }`.
+
+`POST /tests` body:
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `slug` | string | no | Derived from `title` when omitted; unique |
+| `type` | `tests` \| `quiz` \| `pyq` | yes | Matches frontend practice category |
+| `title` | string | yes | Max 255 |
+| `subject` | string | yes | Max 100 |
+| `description` | string | no | Max 20000 |
+| `durationMinutes` | integer | yes | 1..1440 |
+| `positiveMarks` | integer | no | Default 4 |
+| `negativeMarks` | integer | no | Default 1 |
+| `year`, `chapter` | string \| null | no | Used by PYQ papers |
+| `xpReward` | integer \| null | no | Used by daily quizzes |
+| `badgeLabel` | string | no | Max 80 |
+| `isHighlighted` | boolean | no | Default false |
+| `instructions` | string[] | no | At most 50 items |
+| `status` | `DRAFT` \| `PUBLISHED` \| `ARCHIVED` | no | Default `PUBLISHED` |
+| `displayOrder` | integer | no | Default 0 |
+
+`totalMarks` and `questionsCount` are derived (`questionsCount * positiveMarks` and live MCQ count). `PATCH /tests/:testId` accepts any subset; `PUT` replaces the mutable fields while keeping sections/questions. `DELETE /tests/:testId` soft-deletes the test and cascades soft deletion to its sections, questions and solved-paper questions.
+
+`POST /tests/:testId/sections` body: `{ "name": "Physics", "displayOrder": 0 }` (`name` required, unique among active sections of the test). `PATCH` accepts `{ name?, displayOrder? }`. Deleting a section also soft-deletes its questions.
+
+`POST /tests/:testId/questions` body:
+
+```json
+{
+  "sectionId": "uuid",
+  "question": "A particle starts from rest ...",
+  "options": ["25 m", "50 m", "100 m", "20 m"],
+  "correctIndex": 1,
+  "explanation": "Using s = ut + 1/2 at^2 ...",
+  "topperTimeSec": 22,
+  "displayOrder": 0
+}
+```
+
+`options` must contain exactly 4 items; `correctIndex` is `0..3`; `sectionId` must belong to the same test. `PATCH` accepts any subset, including moving a question to another section. `DELETE` soft-deletes the question.
+
+`POST /tests/:testId/solved-questions` body:
+
+```json
+{
+  "section": "Sec A: 1M MCQ",
+  "marks": 1,
+  "question": "Which phenomenon always results in a cooling effect?",
+  "answer": "(b) Evaporation",
+  "steps": ["Surface molecules absorb latent heat ...", "This heat loss lowers the temperature ..."],
+  "displayOrder": 0
+}
+```
+
+`PATCH`/`DELETE` work by `solvedQuestionId` scoped to the test.
+
+`GET /test-attempts?testId=&userId=&page=&limit=` lists attempt scorecards. `GET /test-attempts/:attemptId` returns one attempt with `answers`, `reviewIds`, `subjectBreakdown` and score counts. `DELETE /test-attempts/:attemptId` soft-deletes the attempt.
 
 ### Payment Orders
 

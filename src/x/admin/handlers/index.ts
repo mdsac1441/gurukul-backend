@@ -3,6 +3,7 @@ import { formatRouteError } from "../helpers";
 import xAdminAuthHandlers from "../auth/handlers";
 import xCourseAdminHandlers from "../../course/admin/handlers";
 import xPaymentAdminHandlers from "../../payment/admin/handlers";
+import xTestAdminHandlers from "../../test/admin/handlers";
 
 const tag = "Admin";
 
@@ -15,6 +16,7 @@ const xAdminHandlers = new Elysia({
   )
   .use(xAdminAuthHandlers)
   .use(xCourseAdminHandlers)
-  .use(xPaymentAdminHandlers);
+  .use(xPaymentAdminHandlers)
+  .use(xTestAdminHandlers);
 
 export default xAdminHandlers;
