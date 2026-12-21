@@ -1,6 +1,9 @@
 import Elysia from 'elysia'
 import xAuthAdapter from './x/auth/adapter'
 import xUserAdapter from './x/user/adpater'
+import xCourseAdapter from './x/course/adapter'
+import xPaymentAdapter from './x/payment/adapter'
+import xAdminAdapter from './x/admin/adapter'
 
 
 const initX = new Elysia({ prefix: 'api/v1' })
@@ -23,5 +26,8 @@ const initX = new Elysia({ prefix: 'api/v1' })
     })
     .use(xAuthAdapter)
     .use(xUserAdapter)
+    .use(xCourseAdapter)
+    .use(xPaymentAdapter)
+    .use(xAdminAdapter)
 
 export default initX

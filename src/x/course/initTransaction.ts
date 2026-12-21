@@ -1,8 +1,7 @@
-
 import { Elysia } from 'elysia'
-import xTransactionHandlers from './handlers'
+import xCourseHandlers from './handlers'
 
-const initTransaction = new Elysia({ prefix: 'api/v1' })
-.use(xTransactionHandlers)
+const initCourse = new Elysia({ prefix: 'api/v1' })
+  .use(xCourseHandlers)
 
-export default initTransaction
+export default initCourse

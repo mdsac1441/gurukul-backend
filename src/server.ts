@@ -9,6 +9,12 @@ const HOST = Bun.env.HOST || "localhost"
 
 const app = new Elysia()
   .use(cors())
+  .onAfterHandle(({ request, set }) => {
+    const pathname = new URL(request.url).pathname
+    if (pathname === "/swagger" || pathname.startsWith("/swagger/")) {
+      set.headers["cache-control"] = "no-store"
+    }
+  })
   .use(swagger(
     {
       path: "/swagger",

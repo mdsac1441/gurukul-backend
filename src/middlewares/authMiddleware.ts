@@ -16,7 +16,7 @@ export const authMiddleware = (app: Elysia) =>
       try {
         const payload = await accessJwt.verify(bearer);
 
-        if (!payload || !payload.sub) {
+        if (!payload || !payload.sub || payload.scope === "admin") {
           set.status = 401;
           throw new Error("Invalid access token");
         }
@@ -34,5 +34,35 @@ export const authMiddleware = (app: Elysia) =>
       } catch {
         set.status = 401;
         throw new Error("Invalid or expired access token");
+      }
+    });
+
+export const optionalAuthMiddleware = (app: Elysia) =>
+  app
+    .use(bearer())
+    .use(accessToken)
+    .derive(async ({ accessJwt, bearer }) => {
+      if (!bearer) {
+        return {
+          optionalUser: null as string | null,
+        };
+      }
+
+      try {
+        const payload = await accessJwt.verify(bearer);
+        if (!payload || !payload.sub || payload.scope === "admin") {
+          return {
+            optionalUser: null as string | null,
+          };
+        }
+
+        const authId = payload.sub as unknown as { id?: string };
+        return {
+          optionalUser: authId?.id ?? null,
+        };
+      } catch {
+        return {
+          optionalUser: null as string | null,
+        };
       }
     });

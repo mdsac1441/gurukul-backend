@@ -1,13 +1,211 @@
-import { Elysia } from 'elysia'
-import { loadConfig } from '../../../libs'
+import { Elysia } from "elysia";
+import { loadConfig } from "../../../libs";
+import { authMiddleware } from "../../../middlewares/authMiddleware";
+import {
+  AppHttpError,
+  formatRouteError,
+} from "../../course/helpers";
+import {
+  createEnrollmentPurchaseService,
+  getPaymentOrderStatusService,
+  handlePaymentWebhookService,
+  verifyCoursePaymentService,
+} from "../services";
+import {
+  paymentModelType,
+  type PurchaseCourseBody,
+  type VerifyCoursePaymentBody,
+} from "../types";
 
-const config = await loadConfig('transaction')
+const config = await loadConfig("payment");
+const tag = !config.service.enabled ? "Payment Module" : "Payment";
 
-const  xTransactionHandlers = new Elysia(
-    {
-        prefix: '/tx',
-        tags: [`${!config.service.enabled?"Transaction Module":"Transaction"}`],
+const MAX_WEBHOOK_BODY_BYTES = 10_000;
+
+const readLimitedRawBody = async (
+  request: Request,
+  maxBytes: number
+): Promise<string> => {
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const contentLength = Number(contentLengthHeader);
+    if (
+      !Number.isFinite(contentLength) ||
+      contentLength < 0 ||
+      contentLength > maxBytes
+    ) {
+      throw new AppHttpError(413, "Webhook payload too large");
     }
-)
+  }
 
-export default xTransactionHandlers 
+  if (!request.body) {
+    return "";
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new AppHttpError(413, "Webhook payload too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder("utf-8", { fatal: true }).decode(combined);
+};
+
+const protectedPaymentRoutes = new Elysia()
+  .use(paymentModelType)
+  .use(authMiddleware)
+  .post(
+    "/purchase",
+    async ({ body, user, set }) => {
+      const payload = body as PurchaseCourseBody;
+      const result = await createEnrollmentPurchaseService(user, {
+        courseId: payload.courseId,
+        paymentMethod: payload.paymentMethod,
+        medium: payload.medium,
+        couponCode: payload.couponCode,
+        expectedTotalAmount: payload.expectedTotalAmount,
+        paymentVerification: payload.paymentVerification,
+      });
+      set.status = result.statusCode;
+      return {
+        success: result.statusCode >= 200 && result.statusCode < 400,
+        code: result.statusCode,
+        msg: result.message,
+        data: result.data,
+      };
+    },
+    {
+      body: "payment.purchase.body",
+      detail: {
+        tags: [tag],
+        summary: "Purchase a course",
+        description:
+          "Creates a payment order for a course using server-side pricing. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details or verification state.",
+      },
+    }
+  )
+  .post(
+    "/verify",
+    async ({ body, user, set }) => {
+      const payload = body as VerifyCoursePaymentBody;
+      const result = await verifyCoursePaymentService(user, {
+        orderNumber: payload.orderNumber,
+        providerOrderId: payload.providerOrderId,
+        providerPaymentId: payload.providerPaymentId,
+        providerSignature: payload.providerSignature,
+      });
+      set.status = result.statusCode;
+      return {
+        success: result.statusCode >= 200 && result.statusCode < 400,
+        code: result.statusCode,
+        msg: result.message,
+        data: result.data,
+      };
+    },
+    {
+      body: "payment.verify.body",
+      detail: {
+        tags: [tag],
+        summary: "Verify a course payment",
+        description:
+          "Verifies a Cashfree payment using server-side order and payment checks, then activates course enrollment once ownership, amount and currency are confirmed.",
+      },
+    }
+  )
+  .get(
+    "/orders/:orderNumber/status",
+    async ({ params, user, set }) => {
+      const { orderNumber } = params as { orderNumber: string };
+      const data = await getPaymentOrderStatusService(user, orderNumber);
+      set.status = 200;
+      return {
+        success: true,
+        code: 200,
+        msg: "Payment order status retrieved successfully",
+        data,
+      };
+    },
+    {
+      params: "payment.orderStatus.params",
+      detail: {
+        tags: [tag],
+        summary: "Get payment order status",
+        description:
+          "Returns payment order status, receipt details and enrollment state for the authenticated user's order.",
+      },
+    }
+  );
+
+const xPaymentHandlers = new Elysia({
+  prefix: "/payment",
+  tags: [tag],
+})
+  .onError(({ code, error, set }) =>
+    formatRouteError(set, code, error, "Payment request failed")
+  )
+  .use(paymentModelType)
+  .post(
+    "/webhook/cashfree",
+    async ({ request, set }) => {
+      let rawBody: string;
+      try {
+        rawBody = await readLimitedRawBody(
+          request,
+          MAX_WEBHOOK_BODY_BYTES
+        );
+      } catch (error) {
+        if (error instanceof AppHttpError) throw error;
+        throw new AppHttpError(400, "Invalid webhook payload");
+      }
+
+      const signature =
+        request.headers.get("x-webhook-signature") ?? "";
+      const timestamp =
+        request.headers.get("x-webhook-timestamp") ?? "";
+      const data = await handlePaymentWebhookService(
+        rawBody,
+        signature,
+        timestamp
+      );
+      set.status = 200;
+      return {
+        success: true,
+        code: 200,
+        msg: "Payment webhook processed",
+        data,
+      };
+    },
+    {
+      parse: "none",
+      detail: {
+        tags: [tag],
+        summary: "Cashfree payment webhook",
+        description:
+          "Receives Cashfree payment webhook events. The raw request body is verified against the x-webhook-signature HMAC (using x-webhook-timestamp) before processing.",
+      },
+    }
+  )
+  .use(protectedPaymentRoutes);
+
+export default xPaymentHandlers;
