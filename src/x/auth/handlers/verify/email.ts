@@ -1,24 +1,18 @@
 import Elysia from "elysia";
-import { verificationToken } from "../../../../middlewares/helpers";
 import { verifyWithEmailService } from "../../services/verify";
 import { verifyWithEmailModelType } from "../../types/verify";
-import { TokenType } from "../../../../databases/postgres/schema";
+import { getClientIp } from "../../helpers";
 
 
 export const verifyEmail = new Elysia()
     .use(verifyWithEmailModelType)
-    .use(verificationToken)
-    .post('/email', async ({ set, verificationJwt, body }) => {
+    .post('/email', async ({ set, body, request, server }) => {
         try {
-            const tokenPayload = await verificationJwt.verify(body.token)
-            if (!tokenPayload) {
-                return {
-                    success: false,
-                    code: 401,
-                    msg: 'Invalid verification token'
-                }
-            }
-            const data = await verifyWithEmailService(tokenPayload, TokenType.VERIFICATION)
+            const data = await verifyWithEmailService({
+                email: body.email,
+                otp: body.otp,
+                ip: getClientIp(request, server),
+            });
             set.status = 200;
             return {
                 success: true,

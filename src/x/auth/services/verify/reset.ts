@@ -1,39 +1,55 @@
-import { returnAuthTokens } from "../../helpers/returnAuthTokens";
-import { auths, DBClient, oneTimeToken, TokenType } from "../../../../databases/postgres/schema";
-import { eq, gt, and } from "drizzle-orm";
+import { auths, DBClient } from "../../../../databases/postgres/schema";
+import { eq } from "drizzle-orm";
 import { hashPassword } from "../../../../libs";
+import { invalidateOTP, verifyOTP } from "../../../../libs/otp";
 
 
 
-export const verifyWithResetlService = async (tokenPayload: any, newPassword: string) => {
-    const { jti, sub } = tokenPayload;
+export const verifyWithResetService = async ({
+    email,
+    otp,
+    newPassword,
+    ip,
+}: {
+    email: string;
+    otp: string;
+    newPassword: string;
+    ip?: string;
+}) => {
+    const normalizedEmail = email.trim().toLowerCase();
 
-    const [dbToken] = await DBClient.select().from(oneTimeToken).where(
-        and(
-            eq(oneTimeToken.tokenId, jti),
-            eq(oneTimeToken.tokenType, TokenType.RESET),
-            gt(oneTimeToken.expiresAt, new Date())
-        ))
+    const [auth] = await DBClient
+        .select()
+        .from(auths)
+        .where(eq(auths.email, normalizedEmail))
+        .limit(1);
 
-    if (!dbToken) {
-        throw new Error("Invalid or expired token")
+    if (!auth) {
+        throw new Error("Invalid or expired OTP");
     }
 
-    await DBClient.delete(oneTimeToken).where(eq(oneTimeToken.id, dbToken.id));
+    const isValid = await verifyOTP(auth.id, otp, "PASSWORD_RESET", "EMAIL", ip);
+    if (!isValid) {
+        throw new Error("Invalid or expired OTP");
+    }
 
     const hashedPassword = await hashPassword(newPassword);
 
-    const [auth] = await DBClient.update(auths)
+    const [updatedAuth] = await DBClient.update(auths)
         .set({ password: hashedPassword, passwordChangedAt: new Date() })
-        .where(eq(auths.id, sub.auth.id))
-        .returning()
+        .where(eq(auths.id, auth.id))
+        .returning({ id: auths.id });
 
-    if (!auth) {
+    if (!updatedAuth) {
         throw new Error("User not found or password update failed");
     }
+
+    await Promise.all([
+        invalidateOTP(auth.id, "LOGIN").catch(() => undefined),
+        invalidateOTP(auth.id, "EMAIL_VERIFICATION").catch(() => undefined),
+    ]);
 
     return {
         message: "Password reset successfully! Please login with your new password"
     };
-
 }

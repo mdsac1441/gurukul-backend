@@ -1,8 +1,6 @@
-// import  UserRepository  from "../../repositories"
-import { generateOTP, hashPassword, generateReferralCode, generateRandomNickname, validatePassword } from "../../../../libs"
+import { hashPassword, generateReferralCode, generateRandomNickname, validatePassword } from "../../../../libs"
 import UserRepository from "../../../user/repositories";
-import { sendEmailVerificationToken } from "../../helpers";
-import { returnAuthTokens } from "../../helpers/returnAuthTokens";
+import { sendEmailOTP } from "../../helpers";
 import AuthRepository from "../../repositories";
 import { SignupWithEmail } from "../../types/signup";
 
@@ -22,21 +20,25 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
     const auth = await AuthRepository.readOneByEmail(email);
     if (auth && auth.email) {
-        if (
-            !auth.isEmailVerified &&
-            process.env.MFX_VERIFY_EMAIL_STATUS === "true"
-        ) {
-            await sendEmailVerificationToken(auth.id, auth.email);
+        if (!auth.isEmailVerified) {
+            const otp = await sendEmailOTP({
+                authId: auth.id,
+                email: auth.email,
+                purpose: "EMAIL_VERIFICATION",
+            });
+
             return {
-                message: "User already registered but email not verified. Verification email sent.",
-                cookies: undefined
+                message: "You are already registered but your email is not verified. A new OTP has been sent to your email.",
+                otpRequired: true,
+                email: auth.email,
+                expiresIn: otp.expiresIn,
             };
         }
         throw new Error("Email already in use");
     }
+
     /// Hash the password before storing
     const hashedPassword = await hashPassword(password);
-
 
     /// Create the user in database
     const newAuth = await AuthRepository.create({ ...userData, consentAt: new Date(), password: hashedPassword });
@@ -56,16 +58,18 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
     /// TO-DO: For referal handler call should be here
 
-    if (process.env.MFX_VERIFY_EMAIL_STATUS === "true") {
-        await sendEmailVerificationToken(newAuth.id, newAuth.email);
-        return {
-            message: "Registration successful, please verify your email",
-            cookies: undefined
-        };
-    } else {
-        return returnAuthTokens({
-            auth: newAuth,
-            message: "You have been registered successfully",
-        });
-    }
+    const otp = await sendEmailOTP({
+        authId: newAuth.id,
+        email: newAuth.email,
+        purpose: "EMAIL_VERIFICATION",
+        nickName: newUser.nickName,
+        createdAt: newUser.createdAt,
+    });
+
+    return {
+        message: "Registration successful. Please verify your email with the OTP sent to your inbox.",
+        otpRequired: true,
+        email: newAuth.email,
+        expiresIn: otp.expiresIn,
+    };
 }

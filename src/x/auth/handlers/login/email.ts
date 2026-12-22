@@ -1,24 +1,27 @@
 import Elysia from "elysia";
 import { loginWithEmailModelType } from "../../types/login/email";
 import { loginWithEmailService } from "../../services/login";
+import { getClientIp } from "../../helpers";
 
 
 export const withEmail = new Elysia()
   .use(loginWithEmailModelType)
-  .post('/email', async ({ set, body }) => {
+  .post('/email', async ({ set, body, request, server }) => {
     try {
-      const data = await loginWithEmailService(body);
+      const data = await loginWithEmailService(
+        body,
+        getClientIp(request, server)
+      );
       set.status = 200;
       return {
         success: true,
         code: 200,
         msg: data.message,
         data: {
-          cookies: {
-            ...data.cookies,
-            accessToken: await data.cookies?.accessToken,
-            refreshToken: await data.cookies?.refreshToken
-          }
+          otpRequired: data.otpRequired,
+          email: data.email,
+          expiresIn: data.expiresIn,
+          ...(data.cookies ? { cookies: data.cookies } : {}),
         }
       }
     } catch (error) {

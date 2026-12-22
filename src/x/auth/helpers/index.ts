@@ -1,3 +1,4 @@
 export * from './returnAuthTokens'
 export * from './verifyRecaptcha'
-export * from './sendEmailVerificationToken'
+export * from './sendEmailOTP'
+export * from './getClientIp'

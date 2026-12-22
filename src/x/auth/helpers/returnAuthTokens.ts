@@ -12,8 +12,8 @@ export const returnAuthTokens = async ({ auth, message }: { auth: any, message: 
     return {
         message,
         cookies: {
-            accessToken: accessToken,
-            refreshToken: refreshToken,
+            accessToken: await accessToken,
+            refreshToken: await refreshToken,
             sessionId: sessionId,
             csrfToken: csrfToken,
         }

@@ -11,13 +11,9 @@ const signupWithEmailSchemaRequest = t.Object({
 })
 
 const signupWithEmailSchemaResponse = t.Object({
-    cookies: t.Optional(
-        t.Object({
-            accessToken: t.Optional(t.String()),
-            refreshToken: t.Optional(t.String()),
-            csrfToken: t.Optional(t.String()),
-            sessionId: t.Optional(t.String()),
-        })),
+    otpRequired: t.Boolean(),
+    email: t.String(),
+    expiresIn: t.Optional(t.Number()),
 })
 
 export type SignupWithEmail = typeof signupWithEmailSchemaRequest.static

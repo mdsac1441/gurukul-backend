@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, promises } from 'node:fs'
+import { promises } from 'node:fs'
 import { join } from 'node:path'
 import { MFX_SITE_NAME, MFX_SITE_URL } from '../constant';
 
@@ -10,7 +10,7 @@ interface EmailConfig {
 
 const emailConfig: EmailConfig = {
   fullLogo: "https://www.gurukulcc.com/logo.png",
-  siteName: 'GurukulCC',
+  siteName: MFX_SITE_NAME,
   siteUrl: MFX_SITE_URL
 };
 
@@ -54,10 +54,11 @@ export const prepareEmailTemplate = async (
     }
 
     const replacements = {
+      "%SITE_NAME%": emailConfig.siteName,
       "%SITE_URL%": emailConfig.siteUrl,
       "%HEADER%": emailConfig.fullLogo
-        ? `<img src="${emailConfig.fullLogo}" alt="${emailConfig.siteName}" style="max-height:96px; display:block; margin:0 auto;" />`
-        : `<h1 style="text-align:center; margin:0; padding:20px 0;">${emailConfig.siteName}</h1>`,
+        ? `<img src="${emailConfig.fullLogo}" alt="${emailConfig.siteName}" width="150" style="display:block;margin:0 auto;max-height:56px;width:auto;border:0;outline:none;text-decoration:none;" />`
+        : `<h1 style="text-align:center;margin:0;padding:20px 0;color:#ffffff;font-family:'Rubik','Segoe UI',Arial,sans-serif;font-size:26px;">${emailConfig.siteName}</h1>`,
       "%MESSAGE%": processedTemplate,
       "%SUBJECT%": processedSubject,
       "%FOOTER%": emailConfig.siteName,

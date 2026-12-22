@@ -10,15 +10,17 @@ const loginWithEmailSchemaRequest = t.Object({
 })
 
 const loginWithEmailSchemaResponse = t.Object({
+    otpRequired: t.Boolean(),
+    email: t.String(),
+    expiresIn: t.Optional(t.Number()),
     cookies: t.Optional(
         t.Object({
             accessToken: t.Optional(t.String()),
             refreshToken: t.Optional(t.String()),
             csrfToken: t.Optional(t.String()),
             sessionId: t.Optional(t.String()),
-        })),
-    authId: t.Optional(t.String())
-
+        })
+    ),
 })
 
 export type LoginWithEmail = typeof loginWithEmailSchemaRequest.static
