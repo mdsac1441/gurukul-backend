@@ -5,8 +5,10 @@ const GATEWAY_TIMEOUT_MS = 10_000;
 const CASHFREE_PROD_API_BASE = "https://api.cashfree.com/pg";
 const CASHFREE_SANDBOX_API_BASE = "https://sandbox.cashfree.com/pg";
 const DEFAULT_CASHFREE_API_VERSION = "2023-08-01";
+const RAZORPAY_DEFAULT_API_BASE = "https://api.razorpay.com/v1";
 const MAX_REASON_LENGTH = 500;
 const MAX_CASHFREE_TAGS = 10;
+const MAX_RAZORPAY_TAGS = 15;
 
 export const SUPPORTED_PAYMENT_METHODS = [
   "upi_gpay",
@@ -80,6 +82,20 @@ export interface VerifyGatewayPaymentResult {
   gatewayResponse?: Record<string, unknown>;
 }
 
+export interface PaymentWebhookEvent {
+  kind: "SUCCESS" | "FAILED" | "IGNORED";
+  providerOrderId?: string;
+  providerPaymentId?: string;
+  amountPaise?: number | null;
+  currency?: string;
+  orderNumber?: string;
+  courseId?: string;
+  userId?: string;
+  failureReason?: string;
+  reason?: string;
+  payload: Record<string, unknown>;
+}
+
 export interface IPaymentGatewayProvider {
   readonly name: string;
   isConfigured(): boolean;
@@ -92,6 +108,7 @@ export interface IPaymentGatewayProvider {
     signature: string,
     timestamp?: string
   ): boolean;
+  parseWebhook(root: Record<string, unknown>): PaymentWebhookEvent;
 }
 
 const safeJsonObject = async (
@@ -132,6 +149,23 @@ const asRecord = (value: unknown): Record<string, unknown> => {
 
 const paiseToAmount = (paise: number): number => Math.round(paise) / 100;
 
+const directPaise = (value: unknown): number | null => {
+  const num =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN;
+  if (!Number.isFinite(num)) return null;
+  const paise = Math.round(num);
+  return Number.isSafeInteger(paise) && paise >= 0 ? paise : null;
+};
+
+const resolveRazorpayApiBaseUrl = (): string => {
+  const configured = (process.env.RAZORPAY_API_BASE || "").trim();
+  return (configured || RAZORPAY_DEFAULT_API_BASE).replace(/\/+$/, "");
+};
+
 const amountToPaise = (value: unknown): number | null => {
   const num =
     typeof value === "number"
@@ -148,6 +182,12 @@ const idToString = (value: unknown): string | null => {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
+};
+
+const optionalString = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
 };
 
 const normalizeCustomerId = (value: string): string => {
@@ -211,6 +251,18 @@ const FAILED_STATUSES = new Set([
   "USER_DROPPED",
   "CANCELLED",
   "VOID",
+]);
+
+const WEBHOOK_SUCCESS_EVENTS = new Set([
+  "PAYMENT_SUCCESS_WEBHOOK",
+  "PAYMENT_SUCCESS",
+]);
+
+const WEBHOOK_FAILED_EVENTS = new Set([
+  "PAYMENT_FAILED_WEBHOOK",
+  "PAYMENT_FAILED",
+  "PAYMENT_USER_DROPPED_WEBHOOK",
+  "PAYMENT_USER_DROPPED",
 ]);
 
 const PAYMENT_STATUS_REASON: Record<string, string> = {
@@ -739,6 +791,790 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
       .digest("base64");
     return timingSafeCompare(expected, normalizedSignature);
   }
+
+  parseWebhook(root: Record<string, unknown>): PaymentWebhookEvent {
+    const event =
+      typeof root.type === "string" ? root.type.trim().toUpperCase() : "";
+    const data = asRecord(root.data);
+    const orderData = asRecord(data.order);
+    const payment = asRecord(data.payment);
+
+    const providerOrderId =
+      idToString(orderData.order_id) ?? idToString(payment.order_id) ?? "";
+    if (!providerOrderId) {
+      return {
+        kind: "IGNORED",
+        reason: "No provider order_id in webhook payload",
+        payload: root,
+      };
+    }
+
+    const orderTags = asRecord(orderData.order_tags);
+    const orderNumber = optionalString(orderTags.order_number);
+    const courseId = optionalString(orderTags.course_id);
+    const userId = optionalString(orderTags.user_id);
+
+    const orderAmountPaise = amountToPaise(orderData.order_amount);
+    const orderCurrency = optionalString(orderData.order_currency)?.toUpperCase();
+
+    if (WEBHOOK_SUCCESS_EVENTS.has(event)) {
+      const paymentStatus =
+        typeof payment.payment_status === "string"
+          ? payment.payment_status.trim().toUpperCase()
+          : "";
+      const paymentAmountPaise = amountToPaise(payment.payment_amount);
+      const paymentCurrency = optionalString(payment.payment_currency)?.toUpperCase();
+      const paymentId = idToString(payment.cf_payment_id);
+      const isCaptured = payment.is_captured !== false;
+
+      if (
+        paymentStatus !== "SUCCESS" ||
+        paymentAmountPaise === null ||
+        orderAmountPaise === null ||
+        paymentAmountPaise !== orderAmountPaise ||
+        !paymentCurrency ||
+        !orderCurrency ||
+        paymentCurrency !== orderCurrency ||
+        !paymentId ||
+        !isCaptured
+      ) {
+        return {
+          kind: "IGNORED",
+          providerOrderId,
+          reason: "Payment amount, currency or status mismatch",
+          payload: root,
+        };
+      }
+
+      return {
+        kind: "SUCCESS",
+        providerOrderId,
+        providerPaymentId: paymentId,
+        amountPaise: orderAmountPaise,
+        currency: orderCurrency,
+        orderNumber,
+        courseId,
+        userId,
+        payload: root,
+      };
+    }
+
+    if (WEBHOOK_FAILED_EVENTS.has(event)) {
+      const paymentStatus =
+        typeof payment.payment_status === "string"
+          ? payment.payment_status.trim().toUpperCase()
+          : "";
+      if (paymentStatus === "SUCCESS") {
+        return {
+          kind: "IGNORED",
+          providerOrderId,
+          reason: "Payment status mismatch",
+          payload: root,
+        };
+      }
+
+      const paymentId = idToString(payment.cf_payment_id) ?? undefined;
+      const errorDetails = asRecord(payment.error_details);
+      const rawReason =
+        (typeof payment.payment_message === "string" &&
+          payment.payment_message.trim()) ||
+        (typeof errorDetails.error_description === "string" &&
+          errorDetails.error_description.trim()) ||
+        "Payment failed via webhook";
+
+      return {
+        kind: "FAILED",
+        providerOrderId,
+        providerPaymentId: paymentId,
+        amountPaise: orderAmountPaise,
+        currency: orderCurrency,
+        orderNumber,
+        courseId,
+        userId,
+        failureReason: safeReason(rawReason),
+        payload: root,
+      };
+    }
+
+    return {
+      kind: "IGNORED",
+      providerOrderId,
+      reason: `Ignored event ${event || "unknown"}`,
+      payload: root,
+    };
+  }
+}
+
+const RAZORPAY_SUCCESS_EVENTS = new Set(["payment.captured", "order.paid"]);
+const RAZORPAY_FAILED_EVENTS = new Set(["payment.failed"]);
+
+const extractRazorpayPaymentReason = (
+  payment: Record<string, unknown>,
+  fallback: string
+): string => {
+  const reason =
+    optionalString(payment.error_description) ??
+    optionalString(payment.error_reason) ??
+    optionalString(payment.error_code) ??
+    fallback;
+  return safeReason(reason);
+};
+
+export class RazorpayPaymentGateway implements IPaymentGatewayProvider {
+  readonly name = "razorpay";
+
+  private readonly keyId: string;
+  private readonly keySecret: string;
+  private readonly webhookSecret: string;
+  private readonly apiBaseUrl: string;
+
+  constructor(
+    keyId = process.env.RAZORPAY_KEY_ID ||
+      process.env.RAZORPAY_API_KEY ||
+      "",
+    keySecret = process.env.RAZORPAY_KEY_SECRET ||
+      process.env.RAZORPAY_API_SECRET ||
+      "",
+    webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || "",
+    apiBaseUrl = resolveRazorpayApiBaseUrl()
+  ) {
+    this.keyId = keyId.trim();
+    this.keySecret = keySecret.trim();
+    this.webhookSecret = webhookSecret.trim();
+    this.apiBaseUrl = apiBaseUrl.trim().replace(/\/+$/, "");
+  }
+
+  isConfigured(): boolean {
+    return Boolean(this.keyId && this.keySecret);
+  }
+
+  private getApiHeaders(includeContentType = false): Record<string, string> {
+    const credentials = Buffer.from(
+      `${this.keyId}:${this.keySecret}`,
+      "utf8"
+    ).toString("base64");
+    return {
+      Authorization: `Basic ${credentials}`,
+      Accept: "application/json",
+      ...(includeContentType ? { "Content-Type": "application/json" } : {}),
+    };
+  }
+
+  private extractFailureReason(
+    data: Record<string, unknown>,
+    fallback: string
+  ): string {
+    const errorObject = asRecord(data.error);
+    const reason =
+      optionalString(errorObject.description) ??
+      optionalString(data.message) ??
+      optionalString(errorObject.reason) ??
+      fallback;
+    return safeReason(reason);
+  }
+
+  private verifyCheckoutSignature(
+    providerOrderId: string,
+    providerPaymentId: string,
+    signature: string
+  ): boolean {
+    const expected = createHmac("sha256", this.keySecret)
+      .update(`${providerOrderId}|${providerPaymentId}`)
+      .digest("hex");
+    return timingSafeCompare(expected, signature.trim().toLowerCase());
+  }
+
+  private evaluatePayment(payment: Record<string, unknown>) {
+    const status = optionalString(payment.status)?.toLowerCase() ?? "";
+    return {
+      raw: payment,
+      id: idToString(payment.id),
+      orderId: idToString(payment.order_id),
+      status,
+      amountPaise: directPaise(payment.amount),
+      currency: optionalString(payment.currency)?.toUpperCase() ?? "",
+      captured: status === "captured" && payment.captured !== false,
+    };
+  }
+
+  async createOrder(
+    input: CreateGatewayOrderInput
+  ): Promise<CreateGatewayOrderResult> {
+    if (!this.isConfigured()) {
+      return {
+        configured: false,
+        provider: this.name,
+        status: "FAILED",
+        providerOrderId: null,
+        checkoutPayload: null,
+        failureReason: "Razorpay credentials are not configured",
+      };
+    }
+
+    if (
+      !Number.isSafeInteger(input.amountPaise) ||
+      input.amountPaise <= 0
+    ) {
+      return {
+        configured: true,
+        provider: this.name,
+        status: "FAILED",
+        providerOrderId: null,
+        checkoutPayload: null,
+        failureReason: "Invalid payment amount",
+      };
+    }
+
+    const currency = input.currency.trim().toUpperCase();
+    const notes: Record<string, string> = {
+      order_number: input.orderNumber,
+      course_id: input.courseId,
+      user_id: input.userId,
+      payment_method: input.paymentMethod,
+    };
+
+    for (const [key, value] of Object.entries(input.notes ?? {})) {
+      if (Object.keys(notes).length >= MAX_RAZORPAY_TAGS) break;
+      const cleanKey = key.trim().slice(0, 255);
+      const cleanValue = String(value ?? "").trim().slice(0, 255);
+      if (cleanKey && cleanValue && !(cleanKey in notes)) {
+        notes[cleanKey] = cleanValue;
+      }
+    }
+
+    const customerEmail = normalizeCustomerEmail(input.customerEmail);
+    const customerPhone = normalizeCustomerPhone(input.customerPhone);
+    const customerName = normalizeCustomerName(input.customerName);
+
+    try {
+      const response = await fetch(`${this.apiBaseUrl}/orders`, {
+        method: "POST",
+        headers: this.getApiHeaders(true),
+        body: JSON.stringify({
+          amount: input.amountPaise,
+          currency,
+          receipt: input.orderNumber.slice(0, 40),
+          payment_capture: 1,
+          notes,
+        }),
+        signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+      });
+
+      const data = await safeJsonObject(response);
+      const returnedOrderId = optionalString(data.id);
+      const returnedAmount = directPaise(data.amount);
+      const returnedCurrency = optionalString(data.currency)?.toUpperCase();
+
+      if (
+        !response.ok ||
+        !returnedOrderId ||
+        (returnedAmount !== null && returnedAmount !== input.amountPaise) ||
+        (returnedCurrency && returnedCurrency !== currency)
+      ) {
+        return {
+          configured: true,
+          provider: this.name,
+          status: "FAILED",
+          providerOrderId: null,
+          checkoutPayload: null,
+          failureReason: this.extractFailureReason(
+            data,
+            "Failed to initialize payment order with gateway"
+          ),
+          gatewayResponse: data,
+        };
+      }
+
+      return {
+        configured: true,
+        provider: this.name,
+        status: "PENDING",
+        providerOrderId: returnedOrderId,
+        checkoutPayload: {
+          provider: this.name,
+          orderId: returnedOrderId,
+          orderNumber: input.orderNumber,
+          providerOrderId: returnedOrderId,
+          razorpayOrderId: returnedOrderId,
+          razorpayKeyId: this.keyId,
+          key: this.keyId,
+          amountPaise: input.amountPaise,
+          amount: paiseToAmount(input.amountPaise),
+          currency,
+          preferredMethod: input.paymentMethod,
+          orderStatus: optionalString(data.status) ?? "created",
+          notes,
+          prefill: {
+            ...(customerName ? { name: customerName } : {}),
+            ...(customerEmail ? { email: customerEmail } : {}),
+            ...(customerPhone ? { contact: customerPhone } : {}),
+          },
+        },
+        gatewayResponse: data,
+      };
+    } catch {
+      return {
+        configured: true,
+        provider: this.name,
+        status: "FAILED",
+        providerOrderId: null,
+        checkoutPayload: null,
+        failureReason: "Unable to reach payment gateway",
+      };
+    }
+  }
+
+  async verifyPayment(
+    input: VerifyGatewayPaymentInput
+  ): Promise<VerifyGatewayPaymentResult> {
+    if (!this.isConfigured()) {
+      return {
+        verified: false,
+        status: "PENDING",
+        failureReason: "Razorpay credentials are not configured",
+      };
+    }
+
+    const providerOrderId = input.providerOrderId?.trim() ?? "";
+    const requestedPaymentId = input.providerPaymentId?.trim();
+    const normalizedSignature = optionalString(input.providerSignature);
+
+    if (!input.orderNumber) {
+      return {
+        verified: false,
+        status: "PENDING",
+        providerPaymentId: requestedPaymentId,
+        failureReason: "Missing order number for payment verification",
+      };
+    }
+
+    if (!providerOrderId) {
+      return {
+        verified: false,
+        status: "PENDING",
+        providerPaymentId: requestedPaymentId,
+        failureReason: "Missing Razorpay order id for payment verification",
+      };
+    }
+
+    if (
+      requestedPaymentId &&
+      normalizedSignature &&
+      !this.verifyCheckoutSignature(
+        providerOrderId,
+        requestedPaymentId,
+        normalizedSignature
+      )
+    ) {
+      return {
+        verified: false,
+        status: "FAILED",
+        providerPaymentId: requestedPaymentId,
+        providerSignature: normalizedSignature,
+        failureReason: "Invalid payment signature",
+      };
+    }
+
+    const expectedCurrency = input.expectedCurrency.trim().toUpperCase();
+    const timeoutSignal = () => AbortSignal.timeout(GATEWAY_TIMEOUT_MS);
+
+    try {
+      const orderResponse = await fetch(
+        `${this.apiBaseUrl}/orders/${encodeURIComponent(providerOrderId)}`,
+        {
+          method: "GET",
+          headers: this.getApiHeaders(),
+          signal: timeoutSignal(),
+        }
+      );
+      const orderData = await safeJsonObject(orderResponse);
+
+      if (!orderResponse.ok) {
+        return {
+          verified: false,
+          status: "PENDING",
+          providerPaymentId: requestedPaymentId,
+          failureReason: "Unable to verify payment status with gateway",
+          gatewayResponse: { order: orderData },
+        };
+      }
+
+      const returnedOrderId = idToString(orderData.id);
+      const orderAmountPaise = directPaise(orderData.amount);
+      const orderCurrency = optionalString(orderData.currency)?.toUpperCase() ?? "";
+      const orderNotes = asRecord(orderData.notes);
+      const orderReceipt = optionalString(orderData.receipt);
+
+      const orderReferenceMatches =
+        orderReceipt === input.orderNumber ||
+        orderNotes.order_number === input.orderNumber;
+
+      const orderMatchesPurchase =
+        returnedOrderId === providerOrderId &&
+        orderReferenceMatches &&
+        orderAmountPaise === input.expectedAmountPaise &&
+        orderCurrency === expectedCurrency &&
+        (!input.expectedCourseId ||
+          orderNotes.course_id === input.expectedCourseId) &&
+        (!input.expectedUserId || orderNotes.user_id === input.expectedUserId);
+
+      if (!orderMatchesPurchase) {
+        return {
+          verified: false,
+          status: "FAILED",
+          providerPaymentId: requestedPaymentId,
+          providerSignature: normalizedSignature,
+          failureReason: "Payment order does not match this purchase",
+          gatewayResponse: { order: orderData },
+        };
+      }
+
+      const buildSuccessResult = (
+        paymentId: string,
+        paymentRaw: Record<string, unknown>
+      ): VerifyGatewayPaymentResult => ({
+        verified: true,
+        status: "SUCCESS",
+        providerPaymentId: paymentId,
+        ...(normalizedSignature
+          ? { providerSignature: normalizedSignature }
+          : {}),
+        gatewayResponse: { order: orderData, payment: paymentRaw },
+      });
+
+      if (requestedPaymentId) {
+        const paymentResponse = await fetch(
+          `${this.apiBaseUrl}/payments/${encodeURIComponent(requestedPaymentId)}`,
+          {
+            method: "GET",
+            headers: this.getApiHeaders(),
+            signal: timeoutSignal(),
+          }
+        );
+        const paymentData = await safeJsonObject(paymentResponse);
+
+        if (!paymentResponse.ok) {
+          return {
+            verified: false,
+            status: "PENDING",
+            providerPaymentId: requestedPaymentId,
+            failureReason: "Unable to verify payment status with gateway",
+            gatewayResponse: { order: orderData, payment: paymentData },
+          };
+        }
+
+        const matched = this.evaluatePayment(paymentData);
+        if (!matched.id || matched.id !== requestedPaymentId) {
+          return {
+            verified: false,
+            status: "PENDING",
+            providerPaymentId: requestedPaymentId,
+            failureReason: "Payment not found for this order",
+            gatewayResponse: { order: orderData, payment: paymentData },
+          };
+        }
+
+        if (matched.orderId !== providerOrderId) {
+          return {
+            verified: false,
+            status: "FAILED",
+            providerPaymentId: requestedPaymentId,
+            failureReason: "Payment does not belong to this order",
+            gatewayResponse: { order: orderData, payment: matched.raw },
+          };
+        }
+
+        if (
+          matched.amountPaise !== input.expectedAmountPaise ||
+          matched.currency !== expectedCurrency
+        ) {
+          return {
+            verified: false,
+            status: "FAILED",
+            providerPaymentId: requestedPaymentId,
+            failureReason: "Payment amount or currency mismatch",
+            gatewayResponse: { order: orderData, payment: matched.raw },
+          };
+        }
+
+        if (matched.status === "captured" && matched.captured) {
+          return buildSuccessResult(requestedPaymentId, matched.raw);
+        }
+
+        if (matched.status === "failed") {
+          return {
+            verified: false,
+            status: "FAILED",
+            providerPaymentId: requestedPaymentId,
+            failureReason: extractRazorpayPaymentReason(
+              matched.raw,
+              "Payment failed at gateway"
+            ),
+            gatewayResponse: { order: orderData, payment: matched.raw },
+          };
+        }
+
+        if (matched.status === "refunded") {
+          return {
+            verified: false,
+            status: "FAILED",
+            providerPaymentId: requestedPaymentId,
+            failureReason: "Payment was refunded",
+            gatewayResponse: { order: orderData, payment: matched.raw },
+          };
+        }
+
+        return {
+          verified: false,
+          status: "PENDING",
+          providerPaymentId: requestedPaymentId,
+          failureReason:
+            matched.status === "authorized"
+              ? "Payment is authorized but not captured yet"
+              : `Payment is currently ${matched.status || "pending"}`,
+          gatewayResponse: { order: orderData, payment: matched.raw },
+        };
+      }
+
+      const paymentsResponse = await fetch(
+        `${this.apiBaseUrl}/orders/${encodeURIComponent(providerOrderId)}/payments`,
+        {
+          method: "GET",
+          headers: this.getApiHeaders(),
+          signal: timeoutSignal(),
+        }
+      );
+      const listData = await safeJsonObject(paymentsResponse);
+
+      if (!paymentsResponse.ok) {
+        return {
+          verified: false,
+          status: "PENDING",
+          failureReason: "Unable to verify payment status with gateway",
+          gatewayResponse: { order: orderData, payments: listData },
+        };
+      }
+
+      const rawItems = Array.isArray(listData.items) ? listData.items : [];
+      const evaluatedPayments = rawItems
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === "object" && !Array.isArray(item)
+        )
+        .map((payment) => this.evaluatePayment(payment));
+
+      const successPayment = evaluatedPayments.find(
+        (payment) =>
+          Boolean(payment.id) &&
+          payment.orderId === providerOrderId &&
+          payment.status === "captured" &&
+          payment.captured &&
+          payment.amountPaise === input.expectedAmountPaise &&
+          payment.currency === expectedCurrency
+      );
+      if (successPayment?.id) {
+        return buildSuccessResult(successPayment.id, successPayment.raw);
+      }
+
+      const mismatchedSuccess = evaluatedPayments.find(
+        (payment) =>
+          payment.orderId === providerOrderId &&
+          payment.status === "captured" &&
+          (payment.amountPaise !== input.expectedAmountPaise ||
+            payment.currency !== expectedCurrency)
+      );
+      if (mismatchedSuccess) {
+        return {
+          verified: false,
+          status: "FAILED",
+          providerPaymentId: mismatchedSuccess.id ?? undefined,
+          failureReason: "Payment amount or currency mismatch",
+          gatewayResponse: { order: orderData, payment: mismatchedSuccess.raw },
+        };
+      }
+
+      const pendingPayment = evaluatedPayments.find(
+        (payment) =>
+          payment.orderId === providerOrderId &&
+          (payment.status === "authorized" || payment.status === "created") &&
+          payment.amountPaise === input.expectedAmountPaise &&
+          payment.currency === expectedCurrency
+      );
+      if (pendingPayment) {
+        return {
+          verified: false,
+          status: "PENDING",
+          providerPaymentId: pendingPayment.id ?? undefined,
+          failureReason:
+            pendingPayment.status === "authorized"
+              ? "Payment is authorized but not captured yet"
+              : "Payment is currently pending",
+          gatewayResponse: { order: orderData, payment: pendingPayment.raw },
+        };
+      }
+
+      const failedPayment = [...evaluatedPayments]
+        .reverse()
+        .find(
+          (payment) =>
+            payment.orderId === providerOrderId &&
+            (payment.status === "failed" || payment.status === "refunded") &&
+            payment.amountPaise === input.expectedAmountPaise &&
+            payment.currency === expectedCurrency
+        );
+      if (failedPayment) {
+        return {
+          verified: false,
+          status: "FAILED",
+          providerPaymentId: failedPayment.id ?? undefined,
+          failureReason:
+            failedPayment.status === "refunded"
+              ? "Payment was refunded"
+              : extractRazorpayPaymentReason(
+                  failedPayment.raw,
+                  "Payment failed at gateway"
+                ),
+          gatewayResponse: { order: orderData, payment: failedPayment.raw },
+        };
+      }
+
+      return {
+        verified: false,
+        status: "PENDING",
+        providerPaymentId: requestedPaymentId,
+        failureReason: "No successful payment found for this order",
+        gatewayResponse: { order: orderData, payments: listData },
+      };
+    } catch {
+      return {
+        verified: false,
+        status: "PENDING",
+        providerPaymentId: requestedPaymentId,
+        failureReason: "Unable to reach payment gateway for verification",
+      };
+    }
+  }
+
+  verifyWebhookSignature(
+    rawBody: string,
+    signature: string,
+    _timestamp = ""
+  ): boolean {
+    const normalizedSignature = signature.trim().toLowerCase();
+    if (!this.webhookSecret || !rawBody || !normalizedSignature) {
+      return false;
+    }
+
+    /// Razorpay signature = hex(HMAC-SHA256(rawBody, webhookSecret))
+    const expected = createHmac("sha256", this.webhookSecret)
+      .update(rawBody)
+      .digest("hex");
+    return timingSafeCompare(expected, normalizedSignature);
+  }
+
+  parseWebhook(root: Record<string, unknown>): PaymentWebhookEvent {
+    const event = optionalString(root.event)?.toLowerCase() ?? "";
+    const payload = asRecord(root.payload);
+    const paymentEntity = asRecord(asRecord(payload.payment).entity);
+    const orderEntity = asRecord(asRecord(payload.order).entity);
+
+    const providerOrderId =
+      idToString(paymentEntity.order_id) ?? idToString(orderEntity.id) ?? "";
+    if (!providerOrderId) {
+      return {
+        kind: "IGNORED",
+        reason: "No provider order_id in webhook payload",
+        payload: root,
+      };
+    }
+
+    const paymentId = idToString(paymentEntity.id) ?? undefined;
+    const orderNotes = asRecord(orderEntity.notes);
+    const paymentNotes = asRecord(paymentEntity.notes);
+    const notes: Record<string, unknown> = {
+      ...orderNotes,
+      ...paymentNotes,
+    };
+    const orderNumber =
+      optionalString(notes.order_number) ??
+      optionalString(orderEntity.receipt);
+    const courseId = optionalString(notes.course_id);
+    const userId = optionalString(notes.user_id);
+    const amountPaise = directPaise(paymentEntity.amount);
+    const currency = optionalString(paymentEntity.currency)?.toUpperCase();
+    const paymentStatus = optionalString(paymentEntity.status)?.toLowerCase() ?? "";
+
+    if (RAZORPAY_SUCCESS_EVENTS.has(event)) {
+      const orderAmountPaise = directPaise(orderEntity.amount);
+      const orderCurrency =
+        optionalString(orderEntity.currency)?.toUpperCase();
+
+      if (
+        !paymentId ||
+        paymentStatus !== "captured" ||
+        paymentEntity.captured === false ||
+        amountPaise === null ||
+        !currency ||
+        (orderAmountPaise !== null && orderAmountPaise !== amountPaise) ||
+        (orderCurrency && orderCurrency !== currency)
+      ) {
+        return {
+          kind: "IGNORED",
+          providerOrderId,
+          providerPaymentId: paymentId,
+          reason: "Payment amount, currency or status mismatch",
+          payload: root,
+        };
+      }
+
+      return {
+        kind: "SUCCESS",
+        providerOrderId,
+        providerPaymentId: paymentId,
+        amountPaise,
+        currency,
+        orderNumber,
+        courseId,
+        userId,
+        payload: root,
+      };
+    }
+
+    if (RAZORPAY_FAILED_EVENTS.has(event)) {
+      if (paymentStatus === "captured") {
+        return {
+          kind: "IGNORED",
+          providerOrderId,
+          providerPaymentId: paymentId,
+          reason: "Payment status mismatch",
+          payload: root,
+        };
+      }
+
+      return {
+        kind: "FAILED",
+        providerOrderId,
+        providerPaymentId: paymentId,
+        amountPaise,
+        currency,
+        orderNumber,
+        courseId,
+        userId,
+        failureReason: extractRazorpayPaymentReason(
+          paymentEntity,
+          "Payment failed via webhook"
+        ),
+        payload: root,
+      };
+    }
+
+    return {
+      kind: "IGNORED",
+      providerOrderId,
+      reason: `Ignored event ${event || "unknown"}`,
+      payload: root,
+    };
+  }
 }
 
 export class UnconfiguredPaymentGateway implements IPaymentGatewayProvider {
@@ -780,26 +1616,78 @@ export class UnconfiguredPaymentGateway implements IPaymentGatewayProvider {
   verifyWebhookSignature(): boolean {
     return false;
   }
+
+  parseWebhook(root: Record<string, unknown>): PaymentWebhookEvent {
+    return {
+      kind: "IGNORED",
+      reason: "Payment gateway credentials are not configured",
+      payload: root,
+    };
+  }
 }
 
-export const getPaymentGatewayProvider = (): IPaymentGatewayProvider => {
+export const PAYMENT_PROVIDERS = ["cashfree", "razorpay"] as const;
+
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
+
+export const isSupportedPaymentProvider = (
+  value: unknown
+): value is PaymentProvider =>
+  typeof value === "string" &&
+  (PAYMENT_PROVIDERS as readonly string[]).includes(value.trim().toLowerCase());
+
+const createPaymentGateway = (
+  provider: PaymentProvider
+): IPaymentGatewayProvider =>
+  provider === "razorpay"
+    ? new RazorpayPaymentGateway()
+    : new CashfreePaymentGateway();
+
+/**
+ * Resolve a provider dynamically from environment credentials.
+ *
+ * - When `requestedProvider` is supplied (for an existing order or webhook URL),
+ *   that exact provider is used and never substituted.
+ * - Otherwise `PAYMENT_PROVIDER` is treated as a preference when it names a
+ *   configured provider.
+ * - If no explicit configured provider is available, whichever provider has
+ *   credentials configured is selected automatically (Cashfree preferred when
+ *   both are configured).
+ */
+export const getPaymentGatewayProvider = (
+  requestedProvider?: string
+): IPaymentGatewayProvider => {
+  const normalizedRequested = (requestedProvider ?? "").trim().toLowerCase();
+  if (
+    normalizedRequested &&
+    normalizedRequested !== "auto"
+  ) {
+    if (isSupportedPaymentProvider(normalizedRequested)) {
+      const gateway = createPaymentGateway(normalizedRequested);
+      if (gateway.isConfigured()) return gateway;
+    }
+    return new UnconfiguredPaymentGateway();
+  }
+
   const configuredProvider = (process.env.PAYMENT_PROVIDER || "")
     .trim()
     .toLowerCase();
-
-  if (configuredProvider === "cashfree") {
-    const cashfree = new CashfreePaymentGateway();
-    if (cashfree.isConfigured()) {
-      return cashfree;
-    }
+  if (isSupportedPaymentProvider(configuredProvider)) {
+    const preferred = createPaymentGateway(configuredProvider);
+    if (preferred.isConfigured()) return preferred;
   }
 
-  /// Fallback auto-detection if Cashfree credentials are present without PAYMENT_PROVIDER set
-  if (!configuredProvider) {
-    const cashfree = new CashfreePaymentGateway();
-    if (cashfree.isConfigured()) {
-      return cashfree;
-    }
+  const cashfree = new CashfreePaymentGateway();
+  const razorpay = new RazorpayPaymentGateway();
+
+  if (cashfree.isConfigured() && razorpay.isConfigured()) {
+    return cashfree;
+  }
+  if (razorpay.isConfigured()) {
+    return razorpay;
+  }
+  if (cashfree.isConfigured()) {
+    return cashfree;
   }
 
   return new UnconfiguredPaymentGateway();

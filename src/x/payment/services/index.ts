@@ -17,7 +17,8 @@ import {
 import {
   getPaymentGatewayProvider,
   isSupportedPaymentMethod,
-  SupportedPaymentMethod,
+  isSupportedPaymentProvider,
+  type SupportedPaymentMethod,
 } from "./paymentGateway";
 
 export interface PurchaseCourseInput {
@@ -35,11 +36,6 @@ export interface PurchaseCourseInput {
 
 const MAX_INT4 = 2_147_483_647;
 const MAX_TEXT_LENGTH = 10_000;
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 
 export const createEnrollmentPurchaseService = async (
   authId: string,
@@ -466,7 +462,9 @@ export const verifyCoursePaymentService = async (
     };
   }
 
-  const gateway = getPaymentGatewayProvider();
+  const gateway = getPaymentGatewayProvider(
+    isSupportedPaymentProvider(order.provider) ? order.provider : undefined
+  );
   const verification = await gateway.verifyPayment({
     orderNumber: order.orderNumber,
     expectedAmountPaise: order.finalAmountPaise,
@@ -578,42 +576,17 @@ export const getPaymentOrderStatusService = async (
   };
 };
 
-const webhookIdToString = (value: unknown): string => {
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return "";
-};
-
-const webhookAmountToPaise = (value: unknown): number | null => {
-  const num =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && value.trim() !== ""
-        ? Number(value)
-        : NaN;
-  if (!Number.isFinite(num)) return null;
-  const paise = Math.round(num * 100);
-  return Number.isSafeInteger(paise) && paise >= 0 ? paise : null;
-};
-
-const WEBHOOK_SUCCESS_EVENTS = new Set([
-  "PAYMENT_SUCCESS_WEBHOOK",
-  "PAYMENT_SUCCESS",
-]);
-
-const WEBHOOK_FAILED_EVENTS = new Set([
-  "PAYMENT_FAILED_WEBHOOK",
-  "PAYMENT_FAILED",
-  "PAYMENT_USER_DROPPED_WEBHOOK",
-  "PAYMENT_USER_DROPPED",
-]);
-
 export const handlePaymentWebhookService = async (
+  providerName: string,
   rawBody: string,
   signature: string,
   timestamp = ""
 ) => {
-  const gateway = getPaymentGatewayProvider();
+  if (!isSupportedPaymentProvider(providerName)) {
+    throw new AppHttpError(400, "Unsupported payment provider");
+  }
+
+  const gateway = getPaymentGatewayProvider(providerName);
   if (
     typeof rawBody !== "string" ||
     rawBody.length === 0 ||
@@ -631,17 +604,21 @@ export const handlePaymentWebhookService = async (
   } catch {
     throw new AppHttpError(400, "Invalid webhook payload");
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new AppHttpError(400, "Invalid webhook payload");
+  }
 
-  const root = asRecord(parsed);
-  const event =
-    typeof root.type === "string" ? root.type.trim().toUpperCase() : "";
-  const data = asRecord(root.data);
-  const orderData = asRecord(data.order);
-  const payment = asRecord(data.payment);
+  const root = parsed as Record<string, unknown>;
+  const event = gateway.parseWebhook(root);
 
-  const providerOrderId =
-    webhookIdToString(orderData.order_id) ||
-    webhookIdToString(payment.order_id);
+  if (event.kind === "IGNORED") {
+    return {
+      handled: false,
+      reason: event.reason ?? `Ignored ${gateway.name} webhook event`,
+    };
+  }
+
+  const providerOrderId = event.providerOrderId?.trim();
   if (!providerOrderId) {
     return { handled: false, reason: "No provider order_id in webhook payload" };
   }
@@ -652,53 +629,38 @@ export const handlePaymentWebhookService = async (
   if (!order) {
     return { handled: false, reason: "Order not found" };
   }
+  if (order.provider !== gateway.name) {
+    return { handled: false, reason: "Payment provider mismatch" };
+  }
 
-  const paymentOrderId = webhookIdToString(payment.order_id);
-  const orderAmountPaise = webhookAmountToPaise(orderData.order_amount);
-  const orderCurrency =
-    typeof orderData.order_currency === "string"
-      ? orderData.order_currency.trim().toUpperCase()
-      : "";
-  const orderTags = asRecord(orderData.order_tags);
-
-  const orderMatches =
-    providerOrderId === order.providerOrderId &&
-    orderAmountPaise === order.finalAmountPaise &&
-    orderCurrency === order.currency.toUpperCase() &&
-    (!paymentOrderId || paymentOrderId === providerOrderId) &&
-    (orderTags.order_number === undefined ||
-      orderTags.order_number === order.orderNumber) &&
-    (orderTags.course_id === undefined ||
-      orderTags.course_id === order.courseId) &&
-    (orderTags.user_id === undefined || orderTags.user_id === order.userId);
-
-  if (!orderMatches) {
+  const referencesMatch =
+    (event.orderNumber === undefined ||
+      event.orderNumber === order.orderNumber) &&
+    (event.courseId === undefined || event.courseId === order.courseId) &&
+    (event.userId === undefined || event.userId === order.userId);
+  if (!referencesMatch) {
     return { handled: false, reason: "Payment order mismatch" };
   }
 
-  if (WEBHOOK_SUCCESS_EVENTS.has(event)) {
-    const paymentStatus =
-      typeof payment.payment_status === "string"
-        ? payment.payment_status.trim().toUpperCase()
-        : "";
-    const paymentAmountPaise = webhookAmountToPaise(payment.payment_amount);
-    const paymentCurrency =
-      typeof payment.payment_currency === "string"
-        ? payment.payment_currency.trim().toUpperCase()
-        : "";
-    const paymentId = webhookIdToString(payment.cf_payment_id);
-    const isCaptured = payment.is_captured !== false;
+  const eventCurrency = event.currency?.trim().toUpperCase();
+  if (
+    event.amountPaise === null ||
+    event.amountPaise === undefined ||
+    event.amountPaise !== order.finalAmountPaise ||
+    !eventCurrency ||
+    eventCurrency !== order.currency.trim().toUpperCase()
+  ) {
+    return {
+      handled: false,
+      reason: "Payment amount, currency or status mismatch",
+    };
+  }
 
-    if (
-      paymentStatus !== "SUCCESS" ||
-      paymentAmountPaise !== order.finalAmountPaise ||
-      paymentCurrency !== order.currency.toUpperCase() ||
-      !paymentId ||
-      !isCaptured
-    ) {
+  if (event.kind === "SUCCESS") {
+    if (!event.providerPaymentId) {
       return {
         handled: false,
-        reason: "Payment amount, currency or status mismatch",
+        reason: "No provider payment id in success webhook payload",
       };
     }
 
@@ -707,39 +669,23 @@ export const handlePaymentWebhookService = async (
       receiptNumber: generateReceiptNumber(),
       provider: gateway.name,
       providerOrderId,
-      providerPaymentId: paymentId,
+      providerPaymentId: event.providerPaymentId,
       gatewayResponse: root,
     });
     return { handled: true, status: "SUCCESS", orderNumber: order.orderNumber };
   }
 
-  if (WEBHOOK_FAILED_EVENTS.has(event)) {
-    const paymentStatus =
-      typeof payment.payment_status === "string"
-        ? payment.payment_status.trim().toUpperCase()
-        : "";
-    if (paymentStatus === "SUCCESS") {
-      return { handled: false, reason: "Payment status mismatch" };
-    }
-
+  if (event.kind === "FAILED") {
     if (order.status !== "SUCCESS") {
-      const paymentId = webhookIdToString(payment.cf_payment_id) || undefined;
-      const errorDetails = asRecord(payment.error_details);
-      const rawReason =
-        (typeof payment.payment_message === "string" &&
-          payment.payment_message.trim()) ||
-        (typeof errorDetails.error_description === "string" &&
-          errorDetails.error_description.trim()) ||
-        "Payment failed via webhook";
       await PaymentRepository.markOrderFailed(
         order.id,
-        rawReason,
+        event.failureReason ?? "Payment failed via webhook",
         root,
-        paymentId
+        event.providerPaymentId
       );
     }
     return { handled: true, status: "FAILED", orderNumber: order.orderNumber };
   }
 
-  return { handled: false, reason: `Ignored event ${event || "unknown"}` };
+  return { handled: false, reason: `Ignored ${gateway.name} webhook event` };
 };

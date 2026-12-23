@@ -16,6 +16,7 @@ import {
   type PurchaseCourseBody,
   type VerifyCoursePaymentBody,
 } from "../types";
+import { isSupportedPaymentProvider } from "../services/paymentGateway";
 
 const config = await loadConfig("payment");
 const tag = !config.service.enabled ? "Payment Module" : "Payment";
@@ -129,7 +130,7 @@ const protectedPaymentRoutes = new Elysia()
         tags: [tag],
         summary: "Verify a course payment",
         description:
-          "Verifies a Cashfree payment using server-side order and payment checks, then activates course enrollment once ownership, amount and currency are confirmed.",
+          "Verifies the gateway payment (Cashfree or Razorpay, based on the order provider) using server-side order and payment checks, then activates course enrollment once ownership, amount and currency are confirmed.",
       },
     }
   )
@@ -166,8 +167,17 @@ const xPaymentHandlers = new Elysia({
   )
   .use(paymentModelType)
   .post(
-    "/webhook/cashfree",
-    async ({ request, set }) => {
+    "/webhook/:provider",
+    async ({ params, request, set }) => {
+      const providerName = (
+        (params as { provider?: string }).provider ?? ""
+      )
+        .trim()
+        .toLowerCase();
+      if (!isSupportedPaymentProvider(providerName)) {
+        throw new AppHttpError(404, "Unsupported payment provider");
+      }
+
       let rawBody: string;
       try {
         rawBody = await readLimitedRawBody(
@@ -180,10 +190,15 @@ const xPaymentHandlers = new Elysia({
       }
 
       const signature =
-        request.headers.get("x-webhook-signature") ?? "";
+        providerName === "razorpay"
+          ? request.headers.get("x-razorpay-signature") ?? ""
+          : request.headers.get("x-webhook-signature") ?? "";
       const timestamp =
-        request.headers.get("x-webhook-timestamp") ?? "";
+        providerName === "cashfree"
+          ? request.headers.get("x-webhook-timestamp") ?? ""
+          : "";
       const data = await handlePaymentWebhookService(
+        providerName,
         rawBody,
         signature,
         timestamp
@@ -200,9 +215,9 @@ const xPaymentHandlers = new Elysia({
       parse: "none",
       detail: {
         tags: [tag],
-        summary: "Cashfree payment webhook",
+        summary: "Payment gateway webhook",
         description:
-          "Receives Cashfree payment webhook events. The raw request body is verified against the x-webhook-signature HMAC (using x-webhook-timestamp) before processing.",
+          "Receives provider webhooks at /payment/webhook/cashfree and /payment/webhook/razorpay. The raw request body is verified against x-webhook-signature + x-webhook-timestamp (Cashfree) or x-razorpay-signature (Razorpay) before processing.",
       },
     }
   )
