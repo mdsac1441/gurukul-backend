@@ -4,6 +4,9 @@ All endpoints are prefixed with `/api/v1/auth`. OTPs are 6 digits, hashed in Red
 `MFX_OTP_EXPIRY` seconds (default 600s / 10 min), single-use, with 3 verification attempts and a
 60-second resend cooldown.
 
+Only one session can be active per user. Logging in on a new device invalidates the previous
+device's access and refresh tokens immediately (`401`).
+
 ## Signup
 
 `POST /signup/email`
@@ -74,3 +77,10 @@ Sends a password reset OTP if the account exists (response is generic to avoid e
 ```
 
 Supported `type` values: `EmailVerification`, `Login`, `PasswordReset`.
+
+## Logout
+
+`POST /logout` — requires `Authorization: Bearer <accessToken>`.
+
+Clears the active session and returns `{ success: true, code: 200, msg: "Logged out successfully" }`.
+After logout, the access and refresh tokens for that session stop working.
