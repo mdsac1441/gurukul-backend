@@ -7,7 +7,13 @@ const signupWithEmailSchemaRequest = t.Object({
     }),
     password: t.String(),
     consent: t.Boolean(),
-    referralCode: t.Optional(t.String()),
+    referralCode: t.Optional(
+        t.String({
+            maxLength: 11,
+            description:
+                "Referral code of the user who invited this user (case-insensitive).",
+        })
+    ),
 })
 
 const signupWithEmailSchemaResponse = t.Object({

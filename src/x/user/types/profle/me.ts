@@ -5,6 +5,7 @@ import { responseSchema } from "../../../shared/types"
 const profileMeSchemaResponse = t.Object({
     id: t.String(),
     nickName: t.Optional(t.String()),
+    referralCode: t.String(),
     status: t.String()
 })
 

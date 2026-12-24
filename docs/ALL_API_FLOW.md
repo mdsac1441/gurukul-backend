@@ -2,7 +2,7 @@
 
 This is the single combined reference for **every API that is actually mounted in the backend**, including:
 
-- User authentication, OTP, refresh, logout and profile
+- User authentication, OTP, refresh, logout, profile and referrals
 - Admin authentication, refresh and role/permission system
 - Course catalog, admin course management, enrollment and learning
 - Payment purchase, webhook-only activation, verification status checks and admin payment orders
@@ -48,7 +48,7 @@ This is the single combined reference for **every API that is actually mounted i
 | Health | `/health` |
 | Swagger UI | `/swagger` |
 
-**Mounted API count:** 120 routes under `/api/v1` plus `GET /health` = **121 implemented API routes**. `GET /swagger` is the API documentation UI.
+**Mounted API count:** 121 routes under `/api/v1` plus `GET /health` = **122 implemented API routes**. `GET /swagger` is the API documentation UI.
 
 ### Standard response envelope
 
@@ -78,6 +78,7 @@ Important exceptions:
 - `GET /health`, `GET /api/v1/ping`, `GET /api/v1/time` have small custom response shapes (documented in Section 2).
 - `POST /api/v1/auth/refresh` returns `{ "success": true, "msg": "...", "data": { "accessToken": "..." } }` without a `code` field.
 - User auth/profile handlers mostly catch service errors and return **HTTP 200** with `success: false, code: 500` (or a specific message). Auth middleware and request validation can still return HTTP `401`/`422`.
+- `GET /api/v1/user/referrals` uses the standard error envelope with HTTP status codes (`401`, `422`, `400`, `500`).
 - Admin, course, test and payment modules use standard HTTP status codes and the common error envelope via `formatRouteError`.
 - `GET /api/v1/user/profile/me` error branch has a known quirk: HTTP `404` with body `code: 402` and message `"No User Found"`.
 
@@ -187,6 +188,9 @@ All user auth endpoints are under `/api/v1/auth`.
    Body: { email, password, consent, referralCode? }
    Result: HTTP 200 success, data { otpRequired: true, email, expiresIn }
    Effect: auth + user rows created, EMAIL_VERIFICATION OTP emailed, cooldown started.
+           If referralCode is provided, it is trimmed/uppercased, matched against an active
+           user's referralCode, and a referral record is created for that referrer. Invalid
+           code returns HTTP 200 { success:false, code:500, msg:"Invalid referral code" }.
    No session tokens yet.
 
 2. POST /api/v1/auth/verify/email
@@ -196,7 +200,11 @@ All user auth endpoints are under `/api/v1/auth`.
    This IS a full login; do NOT call login/email again just to get tokens.
 
 3. GET /api/v1/user/profile/me                         [Bearer user accessToken]
-   Result: user + auth profile.
+   Result: user + auth profile, including own referralCode.
+
+   Optional referral history:
+   GET /api/v1/user/referrals?page=1&limit=20          [Bearer user accessToken]
+   Result: own referralCode, totalReferrals and referred users history (newest first).
 
 4. Use accessToken on protected course/payment/test routes.
    When accessToken expires:
@@ -282,11 +290,41 @@ Effect: verifies old password, verifies new password format, rejects same-as-old
         updates password hash. Current active session is not explicitly cleared.
 ```
 
+#### Flow G: Referral code and referral history
+
+```text
+1. GET /api/v1/user/profile/me                         [Bearer user accessToken]
+   Result: includes referralCode.
+
+2. Share that referralCode; a new user submits it while signing up:
+   POST /api/v1/auth/signup/email
+   Body: { email, password, consent: true, referralCode: "<referrer-code>" }
+   Effect: code is trimmed + uppercased and matched to an active user's referralCode;
+           a normalized referral record stores referrer, referred user and timestamp
+           (no duplicate code column — the code lives only on users.referral_code).
+           A referred user can have at most one referral (unique index on referred_user_id,
+           first write wins), and self-referral is blocked by a DB check constraint.
+           Invalid code: HTTP 200 { success:false, code:500, msg:"Invalid referral code" }
+           (no auth/user record is created).
+
+3. GET /api/v1/user/referrals?page=1&limit=20           [Bearer user accessToken]
+   Result: data {
+     referralCode,
+     totalReferrals,
+     referrals: [{ referralId, userId, nickName, avatar, maskedEmail,
+                   isEmailVerified, referredAt }],
+     pagination: { page, limit, total, totalPages, hasNext, hasPrev }
+   }
+   Effect: read-only history of everyone who signed up with this user's code, newest first.
+           maskedEmail hides most of the referred email; isEmailVerified reflects their
+           email-verification state.
+```
+
 ### 3.3 User auth & profile endpoint reference
 
 | Method & full path | Auth | Request body / params | What it does | Result and next effect |
 | --- | --- | --- | --- | --- |
-| `POST /api/v1/auth/signup/email` | Public | `{ email, password, consent: boolean, referralCode? }` | Validates email/password; creates auth + user records with random nickname and referral code; sends EMAIL_VERIFICATION OTP. If email exists but unverified, resends verification OTP instead. If verified exists, rejects "Email already in use". | HTTP 200 success with `data { otpRequired, email, expiresIn }`. Next: call `POST /api/v1/auth/verify/email` with the OTP. Errors are normally HTTP 200 `{ success:false, code:500, msg }`. |
+| `POST /api/v1/auth/signup/email` | Public | `{ email, password, consent: boolean, referralCode? }` | Validates email/password; creates auth + user records with random nickname and unique referral code; if `referralCode` is provided (case-insensitive) it must match an active user's referral code and creates a referral record for that referrer; sends EMAIL_VERIFICATION OTP. If email exists but unverified, resends verification OTP instead. If verified exists, rejects "Email already in use". | HTTP 200 success with `data { otpRequired, email, expiresIn }`. Next: call `POST /api/v1/auth/verify/email` with the OTP. Errors are normally HTTP 200 `{ success:false, code:500, msg }` (e.g. `"Invalid referral code"`). |
 | `POST /api/v1/auth/login/email` | Public | `{ email, password, recaptcha? }` | Checks optional reCAPTCHA, email/password. Verified account: updates `lastLoginAt`, creates active session and tokens. Unverified account: sends LOGIN OTP. | Verified: `data { otpRequired:false, email, cookies:{ accessToken, refreshToken, csrfToken, sessionId } }`. Unverified: `data { otpRequired:true, email, expiresIn }`, no tokens. Next verified: call protected APIs; next unverified: `verify/email`. |
 | `POST /api/v1/auth/verify/email` | Public | `{ email, otp }` (6 digits) | Accepts EMAIL_VERIFICATION or LOGIN OTP; verifies OTP; marks email verified; sets `emailVerifiedAt` (if unset) and `lastLoginAt`; invalidates LOGIN OTP; creates a new active session and tokens. | HTTP 200 success, `data.cookies { accessToken, refreshToken, csrfToken, sessionId }`. This is a full login. Next: `GET /api/v1/user/profile/me` or any protected API. |
 | `POST /api/v1/auth/reset` | Public | `{ email }` | Sends PASSWORD_RESET OTP if account exists. Always returns the same generic message to prevent email enumeration. | `{ success:true, code:200, msg:"If an account exists with this email, a password reset OTP has been sent." }`. Next: `POST /api/v1/auth/verify/reset`. |
@@ -295,7 +333,8 @@ Effect: verifies old password, verifies new password format, rejects same-as-old
 | `POST /api/v1/auth/change-password` | User access Bearer | `{ oldPassword, newPassword, confirmPassword }` | Validates new password policy + confirmation match; checks old password; rejects new password equal to old; updates password hash. | `{ success:true, code:200, msg:"Password changed successfully" }`. Existing session is not cleared by this service call. |
 | `POST /api/v1/auth/refresh` | User refresh Bearer | No body. Bearer must be the **refresh token**. | Middleware verifies refresh JWT + `sid` matches the active Redis session for the auth id. Handler generates a new access token with the same subject + session id. | HTTP 200 `{ success:true, msg:"Tokens refreshed successfully", data:{ accessToken } }` (no `code` field). Refresh token is not rotated. If logged out or another device logged in, returns `401`. Next: retry the failed protected API with the new accessToken. |
 | `POST /api/v1/auth/logout` | User access Bearer | No body. | Validates active access session, then clears the Redis active session for that auth id/session using compare-and-delete. | `{ success:true, code:200, msg:"Logged out successfully" }`. Access and refresh tokens for this session stop working immediately (`401`). Next: user must log in again. |
-| `GET /api/v1/user/profile/me` | User access Bearer | No params. | Loads the user and joined auth row (lookup by user id or auth id). | Success `{ id, nickName, status, createdAt, auth:{ id, email, isEmailVerified, isPhoneVerified, lastLoginAt } }`, msg `"Profle Retrieved Successfully"` (typo in current code). Error branch: HTTP 404 body `{ success:false, code:402, msg:"No User Found", error }`. |
+| `GET /api/v1/user/profile/me` | User access Bearer | No params. | Loads the user and joined auth row (lookup by user id or auth id). | Success `{ id, nickName, referralCode, status, createdAt, auth:{ id, email, isEmailVerified, isPhoneVerified, lastLoginAt } }`, msg `"Profle Retrieved Successfully"` (typo in current code). Error branch: HTTP 404 body `{ success:false, code:402, msg:"No User Found", error }`. |
+| `GET /api/v1/user/referrals` | User access Bearer | Optional query `page` (1..10000, default 1), `limit` (1..50, default 20). | Returns the authenticated user's own referral code, total referred signup count, and paginated referral history newest-first. Each item contains referred user's id, nickname, avatar, masked email, email-verification state and referral timestamp. | `200` `data { referralCode, totalReferrals, referrals[], pagination }`. Next: share `referralCode`; new signup uses it in `POST /api/v1/auth/signup/email`. Errors use standard envelope: `401` auth required, `422` invalid query, `500` unexpected. |
 
 ---
 
@@ -1145,14 +1184,15 @@ All routes below require `test:manage`.
    └─ inspect subjects/pricing/mediums/validity/coupons
 
 3. New user:
-   POST /api/v1/auth/signup/email { email, password, consent:true }
+   POST /api/v1/auth/signup/email { email, password, consent:true, referralCode? }
    → POST /api/v1/auth/verify/email { email, otp }
    Existing verified user:
    POST /api/v1/auth/login/email { email, password }
    └─ both return user cookies/accessToken; store tokens securely
 
 4. GET  /api/v1/user/profile/me
-   └─ verify profile and email verification state
+   └─ verify profile, own referral code and email verification state
+   (optional: GET /api/v1/user/referrals for referral history)
 
 5. POST /api/v1/payment/purchase
    { courseId, paymentMethod, couponCode? }
@@ -1283,7 +1323,7 @@ Note: DELETE /api/v1/admin/payment-orders/:orderId only soft-deletes the order; 
 ### Validation and error behavior by module
 
 - **Admin/course/test/payment**: common envelope with HTTP status; `422` includes `Validation failed: field: reason` details; malformed JSON `400`.
-- **User auth/profile**: handler catch blocks generally return HTTP `200` with `success:false, code:500, msg` (except password mismatch in verify/reset or change-password can return `success:false, code:200`). Middleware token errors set `401`; request schema validation can return `422`.
+- **User auth/profile**: handler catch blocks generally return HTTP `200` with `success:false, code:500, msg` (except password mismatch in verify/reset or change-password can return `success:false, code:200`). Middleware token errors set `401`; request schema validation can return `422`. `GET /api/v1/user/referrals` uses standard HTTP-status error responses via `formatRouteError`.
 - **Protected auth middleware**: requires user access Bearer, rejects `scope: "admin"`, verifies active Redis session `sid`; missing/invalid/expired/inactive session → `401`.
 - **Optional auth middleware**: any invalid/admin/expired token is silently ignored and endpoint runs unauthenticated.
 - **Admin middleware**: requires admin access token (`scope=admin`, token type `admin_access`), checks env admin or DB active `ADMIN`/`SUPER_ADMIN` account. Missing/invalid → `401`; DB user no longer admin/inactive → `403`.
@@ -1307,7 +1347,7 @@ These exist as files in the repository but are **not mounted or not implemented*
 - **AI module** (`src/x/ai`, `/tx`): handler index is empty and adapter is not mounted.
 - **Setting module** (`src/x/setting`, `/setting`): handler index is empty and adapter is not mounted.
 - **Phone auth routes**: `signup/phone`, `login/phone`, `verify/phone` handlers/services/types are empty; `/api/v1/auth/resend` with `type:"PhoneVerification"` exists in schema but throws `"Phone OTP service is not configured yet"`.
-- **User stub routes**: profile `modify`, profile `otp`, `apiKeys/*` and `support/*` have empty handlers and are not registered; only `GET /api/v1/user/profile/me` is live under `/api/v1/user`.
+- **User stub routes**: profile `modify`, profile `otp`, `apiKeys/*` and `support/*` have empty handlers and are not registered; only `GET /api/v1/user/profile/me` and `GET /api/v1/user/referrals` are live under `/api/v1/user`.
 
 Do not rely on those routes until they are implemented and mounted.
 
@@ -1322,7 +1362,7 @@ Do not rely on those routes until they are implemented and mounted.
 - `GET /api/v1/time`
 - `GET /swagger` (docs UI)
 
-### User auth + profile (9 + 1)
+### User auth + profile (9 + 2)
 
 - `POST /api/v1/auth/signup/email`
 - `POST /api/v1/auth/login/email`
@@ -1334,6 +1374,7 @@ Do not rely on those routes until they are implemented and mounted.
 - `POST /api/v1/auth/refresh`
 - `POST /api/v1/auth/logout`
 - `GET /api/v1/user/profile/me`
+- `GET /api/v1/user/referrals`
 
 ### Admin auth (4)
 

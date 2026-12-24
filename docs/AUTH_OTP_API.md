@@ -12,11 +12,19 @@ device's access and refresh tokens immediately (`401`).
 `POST /signup/email`
 
 ```json
-{ "email": "user@example.com", "password": "Password@123", "consent": true }
+{ "email": "user@example.com", "password": "Password@123", "consent": true, "referralCode": "REFCODE1234" }
 ```
 
 Response: `data: { otpRequired: true, email, expiresIn }`. A verification OTP is emailed.
 No session tokens are issued yet.
+
+`referralCode` is optional and case-insensitive (trimmed + uppercased). It must belong to an
+existing active user; otherwise signup returns `{ success: false, code: 500, msg: "Invalid referral code" }`
+without creating the account. A valid code records the new signup in the referrer's referral
+history, visible via `GET /api/v1/user/referrals` (Bearer user access token). Each referred user
+can be referred only once (unique on `user_referrals.referred_user_id`; historical referral rows
+do not duplicate the referral code). Profile `GET /api/v1/user/profile/me` also returns the
+user's own `referralCode`.
 
 ## Verify email (signup)
 

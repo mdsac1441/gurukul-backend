@@ -60,6 +60,7 @@ export const resolveUserRecord = async (authOrUserId: string) => {
     id: users.id,
     authId: users.authId,
     nickName: users.nickName,
+    referralCode: users.referralCode,
     status: users.status,
     email: auths.email,
     phone: auths.phone,
