@@ -1,7 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { AppHttpError, inrToPaise, paiseToInr } from "../../course/helpers";
-
-const MAX_INT4 = 2_147_483_647;
+import { AppHttpError, paiseToInr } from "../../course/helpers";
 
 export const generateOrderNumber = (): string => {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
@@ -59,20 +57,6 @@ export const formatOrderReceipt = (order: PaymentOrderReceiptSource) => ({
   paidAt: order.paidAt,
   createdAt: order.createdAt,
 });
-
-export const normalizeExpectedTotalAmountPaise = (
-  value: unknown
-): number | null => {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw new AppHttpError(400, "Invalid expectedTotalAmount");
-  }
-  const paise = inrToPaise(value);
-  if (!Number.isSafeInteger(paise) || paise < 0 || paise > MAX_INT4) {
-    throw new AppHttpError(400, "expectedTotalAmount is out of range");
-  }
-  return paise;
-};
 
 export const normalizePaymentText = (
   value: unknown,

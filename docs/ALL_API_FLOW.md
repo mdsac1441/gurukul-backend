@@ -11,7 +11,7 @@ This is the single combined reference for **every API that is actually mounted i
 - Complete end-to-end journeys showing **which API to call first, what result it returns, and which API to call next**
 
 > Verified against the mounted routes in `src/server.ts`, `src/initX.ts`, the route handlers under `src/x/*`, and the auth/admin/payment middleware.  
-> Last verified: 2026-12-23.
+> Last verified: 2026-12-25.
 
 ---
 
@@ -21,7 +21,7 @@ This is the single combined reference for **every API that is actually mounted i
 2. [System / Public APIs](#2-system--public-apis)
 3. [User Authentication & Profile](#3-user-authentication--profile)
 4. [Admin Authentication & Permissions](#4-admin-authentication--permissions)
-5. [Admin Course Module — Full Flow & All 53 APIs](#5-admin-course-module--full-flow--all-53-apis)
+5. [Admin Course Module — Full Flow & All 55 APIs](#5-admin-course-module--full-flow--all-55-apis)
 6. [User Course Module — Full Learning Flow & All 11 APIs](#6-user-course-module--full-learning-flow--all-11-apis)
 7. [Payment Module — User, Webhook & Admin Flows](#7-payment-module--user-webhook--admin-flows)
 8. [Practice Test Module — Admin & User Flows](#8-practice-test-module--admin--user-flows)
@@ -48,7 +48,7 @@ This is the single combined reference for **every API that is actually mounted i
 | Health | `/health` |
 | Swagger UI | `/swagger` |
 
-**Mounted API count:** 118 routes under `/api/v1` plus `GET /health` = **119 implemented API routes**. `GET /swagger` is the API documentation UI.
+**Mounted API count:** 120 routes under `/api/v1` plus `GET /health` = **121 implemented API routes**. `GET /swagger` is the API documentation UI.
 
 ### Standard response envelope
 
@@ -339,7 +339,7 @@ All admin auth routes are under `/api/v1/admin/auth`.
 
 ---
 
-## 5. Admin Course Module — Full Flow & All 53 APIs
+## 5. Admin Course Module — Full Flow & All 55 APIs
 
 Base path for every route in this section: **`/api/v1/admin`**.  
 All routes require an admin Bearer token plus the permission shown below.
@@ -377,6 +377,8 @@ All routes require an admin Bearer token plus the permission shown below.
 
 10. POST   /api/v1/admin/coupons                          [pricing:manage, optional]
                └─ create global or course-specific coupon
+    GET    /api/v1/admin/coupons?courseId=                [pricing:manage, optional]
+               └─ list coupons (optional course filter); GET /coupons/:couponId for one
 
 11. POST   /api/v1/admin/batches                          [batch:manage, optional]
                └─ returns batch.id
@@ -406,7 +408,7 @@ Only `PUBLISHED` courses appear in the user catalog and can be purchased. `ARCHI
 - **Faculty (`POST /api/v1/admin/faculties`)**: required `name`; optional `title`, `bio`, `avatarUrl`, `qualification`, `experienceYears`, `subjects`.
 - **Faculty assignment (`POST /api/v1/admin/courses/:courseId/faculties`)**: `{ facultyId, role?, displayOrder? }`; same faculty cannot be actively assigned twice (`409`).
 - **Timetable (`POST /api/v1/admin/courses/:courseId/timetable`)**: required `title`, `startTime`, `endTime`; optional `dayOfWeek`, `sessionDate`, `sessionType` (default `"LIVE"`), `meetingUrl`, `subjectId` (must belong to course), `facultyId`, `displayOrder`.
-- **Coupon (`POST /api/v1/admin/coupons`)**: required `code` (uppercased, unique), `discountType` (`PERCENTAGE` or `FIXED`), `discountValue` (PERCENTAGE integer 1..100; FIXED INR > 0); optional `courseId` (empty/global), `description`, `maxDiscount`, `minOrderAmount`, `maxUses`, `isPublic`, `isActive`, `startsAt`, `expiresAt`.
+- **Coupon (`POST /api/v1/admin/coupons`)**: required `code` (uppercased, unique), `discountType` (`PERCENTAGE` or `FIXED`), `discountValue` (PERCENTAGE integer 1..100; FIXED INR > 0); optional `courseId` (empty/global), `description`, `maxDiscount`, `minOrderAmount`, `maxUses`, `isPublic`, `isActive`, `startsAt`, `expiresAt`. List via `GET /api/v1/admin/coupons` (optional query `courseId`) and fetch one via `GET /api/v1/admin/coupons/:couponId`; both return formatted coupon(s) and require `pricing:manage`.
 - **Batch (`POST /api/v1/admin/batches`)**: required `name`; optional `code` (auto-generated), `description`, `startDate`, `endDate`, `status` (default `DRAFT`), `isActive` (default `true`). Link course via `POST /api/v1/admin/batches/:batchId/courses` with `{ courseId, displayOrder? }`.
 - **Manual enrollment (`POST /api/v1/admin/enrollments`)**: required `userId`, `courseId`; optional `batchId` (must be linked to course), `paymentOrderId` (must match user + course), `medium` (defaults course language; must be in course `mediums`), `status` (default `ACTIVE`), `enrolledAt`, `validFrom`, `validUntil`, progress fields. Existing non-deleted enrollment for same user+course returns `409`; use update instead. Creating/activating increments course `enrolledCount`.
 
@@ -449,6 +451,8 @@ Only `PUBLISHED` courses appear in the user catalog and can be purchased. `ARCHI
 | `PATCH /api/v1/admin/timetable/:sessionId` | `timetable:manage` | Partially updates session. | `200` updated session. |
 | `PUT /api/v1/admin/timetable/:sessionId` | `timetable:manage` | Replaces session fields. | `200` replaced session. |
 | `DELETE /api/v1/admin/timetable/:sessionId` | `timetable:manage` | Soft-deletes timetable session. | `200` delete result. Session removed from schedule. |
+| `GET /api/v1/admin/coupons` | `pricing:manage` | Lists all non-deleted coupons (global + course-specific). Optional query `courseId` filters by course (must exist). | `200` coupons[] with amounts in INR. Next: pick `id` or `code`. |
+| `GET /api/v1/admin/coupons/:couponId` | `pricing:manage` | Fetches one non-deleted coupon. | `200` coupon; `404` if not found. |
 | `POST /api/v1/admin/coupons` | `pricing:manage` | Creates global or course-specific coupon. | `201` coupon with `id`/`code`. Next: user can send `couponCode` in payment purchase or admin can reference `couponId`. |
 | `PATCH /api/v1/admin/coupons/:couponId` | `pricing:manage` | Partially updates coupon, dates, limits or active state. | `200` updated coupon. Changes affect future purchase calculations. |
 | `PUT /api/v1/admin/coupons/:couponId` | `pricing:manage` | Replaces coupon fields. | `200` replaced coupon. |
@@ -486,7 +490,7 @@ Base path for every route in this section: **`/api/v1/course`**.
 2.  GET    /api/v1/course/courses/:courseIdOrSlug                   [public / optional user Bearer]
                └─ returns details: overview, subjects → chapters → lectures,
                   timetable, faculties, pricing, coupons, validity, enrollment state.
-                  Use pricing + mediums before purchase.
+                  Use pricing before purchase; the server picks the default medium.
 
 3.  POST   /api/v1/auth/login/email                                 [public -> tokens]
                (or signup + verify email)
@@ -542,7 +546,7 @@ Base path for every route in this section: **`/api/v1/course`**.
 | Method & full path | Auth | Input | What it does | Result → next effect |
 | --- | --- | --- | --- | --- |
 | `GET /api/v1/course/courses` | Optional user Bearer | Query: `search`, `category`, `classLevel`, `board`, `language`, `popular`, `isFree`, `sortBy` (`popular`/`price_asc`/`price_desc`/`newest`), `page`, `limit` (max 50). | Returns only `PUBLISHED` courses in paginated catalog form. Valid optional token adds `isEnrolled`, `enrollmentStatus`, `enrollmentId`; invalid/admin token is ignored. | `200` `{ courses[], pagination }`. Next: use course UUID or slug in detail/purchase. |
-| `GET /api/v1/course/courses/:courseIdOrSlug` | Optional user Bearer | Path: course UUID or slug. | Returns published course detail: overview, counts, `subjects[].chapters[]`, timetable, faculties, pricing, coupons, validity and enrollment state. Non-published course only returned if authenticated user already has enrollment; otherwise `404`. | `200` course detail. Next: choose `medium` + pricing and call `POST /api/v1/payment/purchase`; or if already enrolled, open my-enrollments. |
+| `GET /api/v1/course/courses/:courseIdOrSlug` | Optional user Bearer | Path: course UUID or slug. | Returns published course detail: overview, counts, `subjects[].chapters[]`, timetable, faculties, pricing, coupons, validity and enrollment state. Non-published course only returned if authenticated user already has enrollment; otherwise `404`. | `200` course detail. Next: confirm pricing and call `POST /api/v1/payment/purchase` (server picks default medium); or if already enrolled, open my-enrollments. |
 | `GET /api/v1/course/my-enrollments` | User access Bearer | None. | Lists authenticated user's enrollments with enrollmentId, courseId, slug, title, thumbnail, pricing, progress counters, validity and last-watched info. | `200` enrollment list. Save `enrollmentId`/`courseId` for next call. |
 | `GET /api/v1/course/my-enrollments/:courseOrEnrollmentId` | User access Bearer | Path: enrollment UUID, course UUID or course slug. | Requires active non-expired enrollment (`403` if not enrolled/expired). Returns batch/course summary, `overallProgress`, `resources` (counts + batch PDFs), `subjects[]` with IDs/faculty/chapter-lecture counts/progress, `validity`. | `200` enrolled batch details. Save `subjects[].id` for next call. |
 | `GET /api/v1/course/my-enrollments/:courseOrEnrollmentId/subjects/:subjectId/chapters` | User access Bearer | Path: enrollment/course ref + subject UUID. Optional query: `category`, `search`. | Lists chapters of that subject with id, number, title, category, status (`LOCKED`/`NOT_STARTED`/`IN_PROGRESS`/`COMPLETED`), video/pdf/dpp counts, completed lectures and progress. | `200` `{ subject, categories, chapters[] }`. Save `chapters[].id` for chapter detail. |
@@ -618,7 +622,8 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
           └─ get user accessToken (or signup → verify email)
 
 3. POST /api/v1/payment/purchase                     [Bearer user]
-          Body: { courseId, paymentMethod, medium, couponCode?, expectedTotalAmount? }
+          Body: { courseId, paymentMethod, couponCode? }
+          (server automatically selects the course's default medium)
           ├─ Free course or 100% coupon → 201:
           │     data { enrollmentActivated:true, requiresPaymentConfirmation:false,
           │            order(SUCCESS, provider free_checkout), receipt, enrollment,
@@ -666,11 +671,9 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
 | --- | --- | --- | --- |
 | `courseId` | UUID | Yes | Published course to buy; must be within `startDate`/`endDate` window. |
 | `paymentMethod` | enum | Yes | `upi_gpay`, `upi_phonepe`, `card`, `netbanking`, `wallet`. |
-| `medium` | string (1..50) | Yes | Must match one of course `mediums` (case-insensitive). |
 | `couponCode` | string (max 50) | No | Validated server-side: active, date window, course scope, maxUses, minOrderAmount. |
-| `expectedTotalAmount` | INR number >= 0 | No | Stored as reference only; server always computes charge. |
 
-Purchase checks: course exists/published (`404`), enrollment window open (`400`), medium allowed (`400`), no active non-expired enrollment (`409`). Server computes base price, course discount, coupon discount and final amount in paise. Free/full-discount path finalizes transaction + enrollment immediately. Paid path always creates the local order in `PENDING` and never activates enrollment; legacy `paymentVerification` input is not accepted.
+Purchase checks: course exists/published (`404`), enrollment window open (`400`), no active non-expired enrollment (`409`). `medium` and `expectedTotalAmount` are not read from the request; server chooses the default course medium (`language` if in `mediums`, else first medium, fallback `Hinglish`). Server computes base price, course discount, coupon discount and final amount in paise. Free/full-discount path finalizes transaction + enrollment immediately. Paid path always creates the local order in `PENDING` and never activates enrollment; legacy `paymentVerification` input is not accepted.
 
 Gateway checkout payload key fields:
 
@@ -714,13 +717,13 @@ Gateway checkout payload key fields:
 4. If coupon used, increments `usedCount` atomically only while still valid/active and under `maxUses` (`400` otherwise).
 5. Marks order `SUCCESS`, writes receipt number, provider IDs, gateway response, clears failure reason, sets `paidAt`.
 6. Computes validity from course `validUntil` if future, else `now + validityDays` (default 365 days).
-7. Creates `ACTIVE` enrollment with purchased medium/payment link/total lecture count, or reactivates an existing inactive/expired enrollment.
+7. Creates `ACTIVE` enrollment with server-selected course medium/payment link/total lecture count, or reactivates an existing inactive/expired enrollment.
 
 ### 7.3 User/webhook payment endpoints
 
 | Method & full path | Auth | Input | What it does | Result → next effect |
 | --- | --- | --- | --- | --- |
-| `POST /api/v1/payment/purchase` | User access Bearer | `{ courseId, paymentMethod, medium, couponCode?, expectedTotalAmount? }` | Computes pricing server-side, validates course/medium/coupon/enrollment; free/full discount finalizes immediately; paid creates provider order in `PENDING` without enrollment. Legacy `paymentVerification` is not accepted. | `201` free success with order+receipt+enrollment; `202` paid PENDING + gatewayCheckout; `502` gateway init failure. Next: gateway checkout → signed webhook → verify/status. |
+| `POST /api/v1/payment/purchase` | User access Bearer | `{ courseId, paymentMethod, couponCode? }` | Computes pricing server-side with course default medium, validates course/coupon/enrollment; free/full discount finalizes immediately; paid creates provider order in `PENDING` without enrollment. Legacy `paymentVerification` is not accepted. | `201` free success with order+receipt+enrollment; `202` paid PENDING + gatewayCheckout; `502` gateway init failure. Next: gateway checkout → signed webhook → verify/status. |
 | `POST /api/v1/payment/verify` | User access Bearer | `{ orderNumber, providerOrderId? }` (legacy `providerPaymentId?`, `providerSignature?` accepted but ignored) | Read-only check of own order's webhook-confirmed status; never calls gateway or mutates order/enrollment. Validates stored `providerOrderId` mismatch (`400`). | `200` already SUCCESS + receipt + enrollment; `202` awaiting signed webhook; `402` FAILED/REFUNDED/CANCELLED. Next: poll status or access course on 200. |
 | `GET /api/v1/payment/orders/:orderNumber/status` | User access Bearer | Path order number. | Returns authenticated user's own order details, receipt (if SUCCESS) and active enrollment (if SUCCESS). | `200 { order, receipt, enrollment }`; `404` if missing/not owned. Next: if SUCCESS open course; if PENDING wait for webhook. |
 | `POST /api/v1/payment/webhook/:provider` | Provider signature only | Raw provider JSON + signature headers; `:provider` = `cashfree` or `razorpay`. | Verifies timing-safe raw-body signature (Cashfree also timestamp freshness), matches local order/provider/references/amount/currency, finalizes success + enrollment idempotently or marks failure without regressing SUCCESS. | Authenticated request: `200 { handled:true, status, orderNumber, alreadyProcessed? }` or `200 { handled:false, reason }`. Invalid/missing/stale signature `401`, unsupported provider `404`, malformed JSON `400`, too large `413`. Next: user status becomes SUCCESS/FAILED. |
@@ -801,7 +804,7 @@ curl -sS "$BASE/api/v1/course/courses?limit=50" | jq
 # with Authorization: Bearer <adminToken> and { "status": "PUBLISHED" }
 ```
 
-Note the course `id`, `price`, `isFree` and `mediums[0]`.
+Note the course `id`, `price` and `isFree`.
 
 Step 2 — Login as a verified user:
 
@@ -822,8 +825,7 @@ curl -sS -X POST "$BASE/api/v1/payment/purchase" \
   -H 'Content-Type: application/json' \
   -d '{
     "courseId": "<published-course-uuid>",
-    "paymentMethod": "upi_gpay",
-    "medium": "<one-of-course-mediums>"
+    "paymentMethod": "upi_gpay"
   }' | jq
 ```
 
@@ -841,7 +843,7 @@ export PROVIDER_ORDER_ID='<data.gatewayCheckout.providerOrderId>'
 export PAYMENT_SESSION_ID='<data.gatewayCheckout.paymentSessionId>'
 ```
 
-If you get `202` with `requiresGatewayConfiguration: true` / `provider:"unconfigured"`, Cashfree credentials are missing. `400`/`409` means paid+published course missing, medium mismatch, or user already actively enrolled.
+If you get `202` with `requiresGatewayConfiguration: true` / `provider:"unconfigured"`, Cashfree credentials are missing. `400`/`409` means paid+published course missing or user already actively enrolled.
 
 Step 4 — Complete the Cashfree sandbox payment:
 
@@ -1153,7 +1155,7 @@ All routes below require `test:manage`.
    └─ verify profile and email verification state
 
 5. POST /api/v1/payment/purchase
-   { courseId, paymentMethod, medium, couponCode? }
+   { courseId, paymentMethod, couponCode? }
    ├─ Free/100% coupon: 201 enrollment ACTIVE → jump to 10
    └─ Paid: 202 order PENDING + gatewayCheckout
 
@@ -1267,7 +1269,7 @@ Note: DELETE /api/v1/admin/payment-orders/:orderId only soft-deletes the order; 
 | `200` | Read/update success; auth handler successes; idempotent operations; read-only `/verify` for webhook-confirmed SUCCESS order; authenticated webhook handled/ignored |
 | `201` | Admin creates; user test attempt; free/full-discount purchase |
 | `202` | Paid checkout created PENDING; `/verify` awaiting signed webhook; unconfigured gateway purchase |
-| `400` | Bad request/domain rule failure (invalid medium, course window, coupon, order mismatch, malformed webhook JSON etc.) |
+| `400` | Bad request/domain rule failure (invalid course window, coupon, order mismatch, malformed webhook JSON etc.) |
 | `401` | Missing/invalid/expired tokens; inactive user session (new login elsewhere/logout); webhook invalid/missing/stale signature; wrong admin login |
 | `402` | Payment failed (webhook marked FAILED) or `/verify` reports FAILED/REFUNDED/CANCELLED order; also the profile error body quirk uses `code:402` with HTTP `404` |
 | `403` | User not enrolled/enrollment expired; admin missing permission; admin account inactive/non-admin; role check failure |
@@ -1374,7 +1376,7 @@ Do not rely on those routes until they are implemented and mounted.
 - `DELETE /api/v1/test/questions/:questionId/bookmark`
 - `GET /api/v1/test/stats`
 
-### Admin course (53)
+### Admin course (55)
 
 - `GET /api/v1/admin/courses`
 - `GET /api/v1/admin/courses/:courseId`
@@ -1411,6 +1413,8 @@ Do not rely on those routes until they are implemented and mounted.
 - `PATCH /api/v1/admin/timetable/:sessionId`
 - `PUT /api/v1/admin/timetable/:sessionId`
 - `DELETE /api/v1/admin/timetable/:sessionId`
+- `GET /api/v1/admin/coupons`
+- `GET /api/v1/admin/coupons/:couponId`
 - `POST /api/v1/admin/coupons`
 - `PATCH /api/v1/admin/coupons/:couponId`
 - `PUT /api/v1/admin/coupons/:couponId`

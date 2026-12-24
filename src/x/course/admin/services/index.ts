@@ -25,6 +25,7 @@ import {
   normalizeSyllabus,
 } from "../helpers";
 import type {
+  AdminListCouponsQuery,
   BatchCourseCreateBody,
   BatchCoursePatchBody,
   BatchCreateBody,
@@ -1347,6 +1348,29 @@ const buildCouponCreateValues = async (
     startsAt,
     expiresAt,
   };
+};
+
+export const listCouponsService = async (
+  admin: AdminContext,
+  query: AdminListCouponsQuery
+) => {
+  assertAdminPermission(admin, "pricing:manage");
+  const courseId = query.courseId;
+  if (courseId) {
+    await ensureCourse(courseId);
+  }
+  const rows = await CourseAdminRepository.listCoupons(courseId);
+  return rows.map(formatCoupon);
+};
+
+export const getCouponService = async (
+  admin: AdminContext,
+  couponId: string
+) => {
+  assertAdminPermission(admin, "pricing:manage");
+  const coupon = await CourseAdminRepository.findCouponById(couponId);
+  if (!coupon) throw new AppHttpError(404, "Coupon not found");
+  return formatCoupon(coupon);
 };
 
 export const createCouponService = async (

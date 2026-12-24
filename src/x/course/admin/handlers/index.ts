@@ -26,8 +26,10 @@ import {
   deleteSubjectService,
   deleteTimetableService,
   getAdminCourseBundleService,
+  getCouponService,
   listAdminCoursesService,
   listBatchesService,
+  listCouponsService,
   listEnrollmentsService,
   listFacultiesService,
   updateBatchCourseService,
@@ -45,6 +47,7 @@ import {
 } from "../services";
 import {
   adminCourseModelType,
+  type AdminListCouponsQuery,
   type AdminListCoursesQuery,
   type BatchCourseCreateBody,
   type BatchCoursePatchBody,
@@ -816,6 +819,42 @@ const xCourseAdminRoutes = new Elysia()
   )
 
   /// Coupons and pricing
+  .get(
+    "/coupons",
+    async ({ query, admin, set }) => {
+      const data = await listCouponsService(
+        admin,
+        query as AdminListCouponsQuery
+      );
+      return ok(set, "Coupons retrieved successfully", data);
+    },
+    {
+      query: "admin.coupons.list.query",
+      detail: {
+        tags: [tag],
+        summary: "List coupons",
+        description:
+          "Lists all non-deleted coupons (global and course-specific), optionally filtered by courseId. Requires pricing:manage.",
+      },
+    }
+  )
+  .get(
+    "/coupons/:couponId",
+    async ({ params, admin, set }) => {
+      const { couponId } = params as { couponId: string };
+      const data = await getCouponService(admin, couponId);
+      return ok(set, "Coupon retrieved successfully", data);
+    },
+    {
+      params: "admin.coupon.params",
+      detail: {
+        tags: [tag],
+        summary: "Get a coupon",
+        description:
+          "Returns a non-deleted coupon by id. Requires pricing:manage.",
+      },
+    }
+  )
   .post(
     "/coupons",
     async ({ body, admin, set }) => {

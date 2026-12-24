@@ -66,12 +66,11 @@ Body:
 {
   "courseId": "uuid",
   "paymentMethod": "upi_gpay",
-  "medium": "English",
-  "couponCode": "optional",
-  "expectedTotalAmount": 499
+  "couponCode": "optional"
 }
 ```
 
+- Body accepts only `courseId`, `paymentMethod` and optional `couponCode`. `medium` and `expectedTotalAmount` are not required or read; the server automatically selects the course's default medium (course `language` if available in `mediums`, otherwise the first medium, fallback `Hinglish`).
 - Prices, coupons, and discounts are always computed server-side.
 - Free courses / 100% discounts enroll immediately (`201`, `provider: "free_checkout"`).
 - Paid courses initialize an order with the active gateway and return `202` with `gatewayCheckout` and `order.status = "PENDING"`. They do **not** activate enrollment.

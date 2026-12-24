@@ -24,7 +24,6 @@ export interface CreatePaymentOrderInput {
   courseDiscountPaise: number;
   couponDiscountPaise: number;
   finalAmountPaise: number;
-  expectedTotalAmountPaise: number | null;
 }
 
 export default class PaymentRepository {
@@ -73,7 +72,6 @@ export default class PaymentRepository {
         courseDiscountPaise: input.courseDiscountPaise,
         couponDiscountPaise: input.couponDiscountPaise,
         finalAmountPaise: input.finalAmountPaise,
-        expectedTotalAmountPaise: input.expectedTotalAmountPaise,
         status: "PENDING",
       })
       .returning();

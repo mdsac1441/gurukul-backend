@@ -306,6 +306,10 @@ export const adminListCoursesQuerySchema = t.Object({
   limit: t.Optional(t.Integer({ minimum: 1, maximum: 100 })),
 });
 
+export const adminListCouponsQuerySchema = t.Object({
+  courseId: t.Optional(uuidParam("Course id")),
+});
+
 export type CourseCreateBody = typeof courseCreateBodySchema.static;
 export type CoursePatchBody = typeof coursePatchBodySchema.static;
 export type SubjectCreateBody = typeof subjectCreateBodySchema.static;
@@ -335,6 +339,8 @@ export type EnrollmentCreateBody = typeof enrollmentCreateBodySchema.static;
 export type EnrollmentPatchBody = typeof enrollmentPatchBodySchema.static;
 export type AdminListCoursesQuery =
   typeof adminListCoursesQuerySchema.static;
+export type AdminListCouponsQuery =
+  typeof adminListCouponsQuerySchema.static;
 
 export const adminCourseModelType = new Elysia().model({
   "admin.course.create": courseCreateBodySchema,
@@ -364,6 +370,7 @@ export const adminCourseModelType = new Elysia().model({
   "admin.coupon.create": couponCreateBodySchema,
   "admin.coupon.patch": couponPatchBodySchema,
   "admin.coupon.params": couponParamsSchema,
+  "admin.coupons.list.query": adminListCouponsQuerySchema,
   "admin.batch.create": batchCreateBodySchema,
   "admin.batch.patch": batchPatchBodySchema,
   "admin.batch.params": batchParamsSchema,

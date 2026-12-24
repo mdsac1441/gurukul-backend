@@ -12,7 +12,6 @@ import {
   formatOrderReceipt,
   generateOrderNumber,
   generateReceiptNumber,
-  normalizeExpectedTotalAmountPaise,
   normalizePaymentText,
 } from "../helpers";
 import {
@@ -26,8 +25,6 @@ export interface PurchaseCourseInput {
   courseId: string;
   paymentMethod: SupportedPaymentMethod;
   couponCode?: string;
-  medium: string;
-  expectedTotalAmount?: number;
 }
 
 const MAX_INT4 = 2_147_483_647;
@@ -44,11 +41,7 @@ export const createEnrollmentPurchaseService = async (
     throw new AppHttpError(400, "Unsupported payment method");
   }
 
-  const requestedMedium = normalizePaymentText(input.medium, "medium", 50, true)!;
   const couponCode = normalizePaymentText(input.couponCode, "couponCode", 50);
-  const expectedTotalAmountPaise = normalizeExpectedTotalAmountPaise(
-    input.expectedTotalAmount
-  );
 
   const userRecord = await resolveUserRecord(authId);
   const course = await CourseRepository.findCourseByIdOrSlug(input.courseId);
@@ -64,7 +57,8 @@ export const createEnrollmentPurchaseService = async (
     throw new AppHttpError(400, "Course enrollment has not started yet");
   }
 
-  /// Validate requested medium against course mediums/language
+  /// Server selects the default medium: course language if configured,
+  /// otherwise the first available medium (fallback "Hinglish").
   const allowedMediums = (
     course.mediums && course.mediums.length > 0
       ? course.mediums
@@ -72,15 +66,13 @@ export const createEnrollmentPurchaseService = async (
   )
     .filter((m): m is string => typeof m === "string" && Boolean(m.trim()))
     .map((m) => m.trim());
-  const matchedMedium = allowedMediums.find(
-    (m) => m.toLowerCase() === requestedMedium.toLowerCase()
-  );
-  if (!matchedMedium) {
-    throw new AppHttpError(
-      400,
-      `Unsupported medium '${requestedMedium}'. Allowed mediums: ${allowedMediums.join(", ")}`
-    );
-  }
+  const courseLanguage = (course.language ?? "").trim();
+  const matchedMedium =
+    allowedMediums.find(
+      (m) => m.toLowerCase() === courseLanguage.toLowerCase()
+    ) ??
+    allowedMediums[0] ??
+    (courseLanguage || "Hinglish");
 
   /// Prevent duplicate active enrollment
   const existingEnrollment = await PaymentRepository.findActiveEnrollment(
@@ -98,7 +90,7 @@ export const createEnrollmentPurchaseService = async (
     }
   }
 
-  /// Server-side price calculation (NEVER trust client expectedTotalAmount)
+  /// Server-side price calculation
   const courseSellingPaise = course.isFree
     ? 0
     : Math.max(0, Math.floor(Number(course.pricePaise) || 0));
@@ -200,7 +192,6 @@ export const createEnrollmentPurchaseService = async (
     courseDiscountPaise,
     couponDiscountPaise,
     finalAmountPaise,
-    expectedTotalAmountPaise,
   });
 
   /// Free course or 100% coupon discount: no payment gateway charge required

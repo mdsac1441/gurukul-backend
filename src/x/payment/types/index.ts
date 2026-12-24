@@ -19,11 +19,7 @@ const paymentMethodSchema = t.Union([
 export const purchaseCourseBodySchema = t.Object({
   courseId: uuidString(),
   paymentMethod: paymentMethodSchema,
-  medium: t.String({ minLength: 1, maxLength: 50 }),
   couponCode: t.Optional(t.String({ maxLength: 50 })),
-  expectedTotalAmount: t.Optional(
-    t.Number({ minimum: 0, maximum: 21_474_836.47 })
-  ),
 });
 
 /// `providerPaymentId` and `providerSignature` are kept for backward-compatible

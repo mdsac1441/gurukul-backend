@@ -83,9 +83,7 @@ const protectedPaymentRoutes = new Elysia()
       const result = await createEnrollmentPurchaseService(user, {
         courseId: payload.courseId,
         paymentMethod: payload.paymentMethod,
-        medium: payload.medium,
         couponCode: payload.couponCode,
-        expectedTotalAmount: payload.expectedTotalAmount,
       });
       set.status = result.statusCode;
       return {
@@ -101,7 +99,7 @@ const protectedPaymentRoutes = new Elysia()
         tags: [tag],
         summary: "Purchase a course",
         description:
-          "Creates a payment order for a course using server-side pricing. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details and activate enrollment only after a signed gateway webhook is verified.",
+          "Creates a payment order for a course using server-side pricing and the course's default medium. Body accepts only courseId, paymentMethod and optional couponCode. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details and activate enrollment only after a signed gateway webhook is verified.",
       },
     }
   )

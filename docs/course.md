@@ -175,7 +175,7 @@ sequenceDiagram
 
 10. **Create coupons** — `POST /api/v1/admin/coupons`
 
-    Requires `pricing:manage`. Required: `code` (uppercased, unique), `discountType` (`PERCENTAGE` or `FIXED`), `discountValue`. Optional: `courseId` (empty means a global coupon; otherwise must be an existing course), `description`, `maxDiscount`, `minOrderAmount`, `maxUses`, `isPublic`, `isActive`, `startsAt`, `expiresAt`. For `PERCENTAGE`, `discountValue` must be an integer `1..100`; for `FIXED`, it is INR > 0. Update/replace/delete via `PATCH/PUT/DELETE /api/v1/admin/coupons/:couponId`.
+    Requires `pricing:manage`. Required: `code` (uppercased, unique), `discountType` (`PERCENTAGE` or `FIXED`), `discountValue`. Optional: `courseId` (empty means a global coupon; otherwise must be an existing course), `description`, `maxDiscount`, `minOrderAmount`, `maxUses`, `isPublic`, `isActive`, `startsAt`, `expiresAt`. For `PERCENTAGE`, `discountValue` must be an integer `1..100`; for `FIXED`, it is INR > 0. List coupons with `GET /api/v1/admin/coupons` (optional `?courseId=`), fetch one with `GET /api/v1/admin/coupons/:couponId`, and update/replace/delete via `PATCH/PUT/DELETE /api/v1/admin/coupons/:couponId`.
 
 11. **Create batches and link courses** — `POST /api/v1/admin/batches`, then `POST /api/v1/admin/batches/:batchId/courses`
 
@@ -234,6 +234,8 @@ All paths below are relative to `/api/v1/admin`.
 | `PATCH` | `/timetable/:sessionId` | `timetable:manage` | Partially update session |
 | `PUT` | `/timetable/:sessionId` | `timetable:manage` | Replace session |
 | `DELETE` | `/timetable/:sessionId` | `timetable:manage` | Soft-delete session |
+| `GET` | `/coupons` | `pricing:manage` | List coupons (optional `?courseId=`) |
+| `GET` | `/coupons/:couponId` | `pricing:manage` | Get one coupon |
 | `POST` | `/coupons` | `pricing:manage` | Create coupon |
 | `PATCH` | `/coupons/:couponId` | `pricing:manage` | Partially update coupon |
 | `PUT` | `/coupons/:couponId` | `pricing:manage` | Replace coupon |
@@ -365,15 +367,13 @@ sequenceDiagram
    {
      "courseId": "<course-uuid>",
      "paymentMethod": "upi_gpay",
-     "medium": "English",
-     "couponCode": "SAVE10",
-     "expectedTotalAmount": 499
+     "couponCode": "SAVE10"
    }
    ```
 
    - Course must be `PUBLISHED`, within `startDate`/`endDate`, and not already actively enrolled (`409` if already active).
-   - `medium` must match one of the course's `mediums`.
-   - Server computes base price, course discount, coupon discount and final amount; client `expectedTotalAmount` is validated and stored as reference only.
+   - Request body only needs `courseId`, `paymentMethod` and optional `couponCode`; `medium` and `expectedTotalAmount` are not accepted inputs. The server automatically picks the course's default medium (`language` if available in `mediums`, else first medium, fallback `Hinglish`).
+   - Server computes base price, course discount, coupon discount and final amount.
    - Free course or 100% discounted total → `201` and enrollment is activated immediately (`provider: "free_checkout"`).
    - Paid course → `202` with `data.gatewayCheckout` (Cashfree or Razorpay payload), `data.order` in `PENDING`, `data.enrollment: null`. Complete checkout on the gateway; client redirect success does not activate enrollment.
    - Detailed request/response and provider/webhook rules: [payment.md](./payment.md).

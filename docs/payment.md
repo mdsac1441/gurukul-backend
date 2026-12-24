@@ -124,7 +124,7 @@ sequenceDiagram
 
 ### Step-by-step details
 
-1. **Read course pricing/mediums (optional)** — `GET /api/v1/course/courses/:courseIdOrSlug`. Confirm the course is published and within its enrollment window (`startDate`/`endDate`), and choose a `medium` from the course's `mediums`.
+1. **Read course pricing/mediums (optional)** — `GET /api/v1/course/courses/:courseIdOrSlug`. Confirm the course is published and within its enrollment window (`startDate`/`endDate`). The server automatically selects the course's default medium (`language` if available in `mediums`, else first medium, fallback `Hinglish`).
 
 2. **Login** — `POST /api/v1/auth/login/email` (or signup + verify). Send `Authorization: Bearer <userAccessToken>` on purchase/verify/status calls. Only one session is active per user.
 
@@ -136,9 +136,7 @@ sequenceDiagram
    {
      "courseId": "<course-uuid>",
      "paymentMethod": "upi_gpay",
-     "medium": "English",
-     "couponCode": "SAVE10",
-     "expectedTotalAmount": 499
+     "couponCode": "SAVE10"
    }
    ```
 
@@ -146,12 +144,12 @@ sequenceDiagram
    | --- | --- | --- | --- |
    | `courseId` | UUID | yes | Course must be `PUBLISHED` and inside its enrollment window |
    | `paymentMethod` | enum | yes | `upi_gpay`, `upi_phonepe`, `card`, `netbanking`, `wallet` |
-   | `medium` | string (1..50) | yes | Must match one of the course `mediums` (case-insensitive) |
    | `couponCode` | string (max 50) | no | Validated server-side (active, date window, course scope, maxUses, minOrderAmount) |
-   | `expectedTotalAmount` | number (INR >= 0) | no | Recorded for reference; never trusted for charging |
+
+   `medium` and `expectedTotalAmount` are no longer part of the request. If a client still sends them they are ignored. The server automatically picks the course's default medium (`language` if available in `mediums`, else first medium, fallback `Hinglish`).
 
    Server logic:
-   - Resolves user and course; rejects non-published/missing course (`404`), closed/not-started enrollment window (`400`), unsupported medium (`400`), and existing active non-expired enrollment (`409`).
+   - Resolves user and course; rejects non-published/missing course (`404`), closed/not-started enrollment window (`400`), and existing active non-expired enrollment (`409`).
    - Computes base amount, course discount, coupon discount and final amount in paise from database values. A coupon must be active, within `startsAt`/`expiresAt`, not exceed `maxUses`, and meet `minOrderAmount`.
    - **Free / 100% discount** (`finalAmount === 0`): creates a `free_checkout` order and immediately finalizes it as `SUCCESS` with a receipt and active enrollment. Returns **`201`**:
 
@@ -240,7 +238,7 @@ sequenceDiagram
 4. If a coupon was applied, atomically increments `coupons.usedCount` only while the coupon is still valid/active and under `maxUses` (`400` otherwise).
 5. Marks order `SUCCESS`, stores receipt number, provider IDs, gateway response, clears `failureReason`, sets `paidAt`.
 6. Computes validity: uses course `validUntil` if in the future, otherwise `now + validityDays` (default 365 days).
-7. Creates a new `ACTIVE` enrollment (with the purchased `medium`, payment order link, total lecture count) or reactivates an existing non-active/expired enrollment.
+7. Creates a new `ACTIVE` enrollment (with the server-selected course medium, payment order link, total lecture count) or reactivates an existing non-active/expired enrollment.
 
 ---
 
@@ -363,7 +361,7 @@ All paths below are relative to `/api/v1/admin` and require permission `payment:
 | Read-only `/verify` reports FAILED/REFUNDED/CANCELLED | `402` |
 | Manual verification of non-verifiable order status (`CANCELLED`/`REFUNDED`) | `409` |
 | Gateway initialization failure | `502` |
-| Invalid request field (course/medium/coupon/amount/order mismatch) | `400` or `422` |
+| Invalid request field (course/coupon/amount/order mismatch) | `400` or `422` |
 | Missing/invalid/expired user or admin token | `401` |
 | User not enrolled / missing admin permission | `403` |
 | Course/order/provider not found, wrong owner | `404` |

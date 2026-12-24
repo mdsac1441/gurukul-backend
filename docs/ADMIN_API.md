@@ -187,6 +187,8 @@ After promotion, log in through `POST /api/v1/admin/auth/login`. Changing `admin
 | `PATCH` | `/timetable/:sessionId` | `timetable:manage` |
 | `PUT` | `/timetable/:sessionId` | `timetable:manage` |
 | `DELETE` | `/timetable/:sessionId` | `timetable:manage` |
+| `GET` | `/coupons` | `pricing:manage` |
+| `GET` | `/coupons/:couponId` | `pricing:manage` |
 | `POST` | `/coupons` | `pricing:manage` |
 | `PATCH` | `/coupons/:couponId` | `pricing:manage` |
 | `PUT` | `/coupons/:couponId` | `pricing:manage` |
@@ -431,6 +433,10 @@ Hierarchy rules: a lesson derives its chapter/subject; a chapter derives its sub
 `PATCH`/`PUT /timetable/:sessionId` support the same fields. Response is the timetable row. `DELETE` soft-deletes the session.
 
 ### Coupons / Discounts
+
+`GET /coupons` lists all non-deleted coupons (global and course-specific), ordered newest first. Optional query `courseId` filters by course; invalid UUID returns `400` and a non-existent course returns `404`. Response `data` is an array of formatted coupons (amounts in INR).
+
+`GET /coupons/:couponId` returns one non-deleted coupon in the same format; missing/deleted returns `404 "Coupon not found"`.
 
 `POST /coupons` body:
 
