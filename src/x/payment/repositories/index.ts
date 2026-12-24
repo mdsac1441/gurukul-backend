@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import {
   coupons,
   courseEnrollments,
@@ -160,7 +160,7 @@ export default class PaymentRepository {
       .where(
         and(
           eq(paymentOrders.id, orderId),
-          ne(paymentOrders.status, "SUCCESS")
+          inArray(paymentOrders.status, ["CREATED", "PENDING", "FAILED"])
         )
       )
       .returning();

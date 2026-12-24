@@ -1,4 +1,5 @@
 import CourseRepository from "../../course/repositories";
+import { logger } from "../../../libs/logger";
 import {
   AppHttpError,
   computeValidityState,
@@ -27,11 +28,6 @@ export interface PurchaseCourseInput {
   couponCode?: string;
   medium: string;
   expectedTotalAmount?: number;
-  paymentVerification?: {
-    providerOrderId?: string;
-    providerPaymentId?: string;
-    providerSignature?: string;
-  };
 }
 
 const MAX_INT4 = 2_147_483_647;
@@ -229,108 +225,6 @@ export const createEnrollmentPurchaseService = async (
     };
   }
 
-  /// Paid course with client verification payload submitted directly.
-  /// Gateway verifies signature AND that the gateway order belongs to this local order.
-  if (input.paymentVerification) {
-    const providerOrderId = normalizePaymentText(
-      input.paymentVerification.providerOrderId,
-      "providerOrderId",
-      128
-    );
-    const providerPaymentId = normalizePaymentText(
-      input.paymentVerification.providerPaymentId,
-      "providerPaymentId",
-      128
-    );
-    const providerSignature = normalizePaymentText(
-      input.paymentVerification.providerSignature,
-      "providerSignature",
-      255
-    );
-
-    const verification = await gateway.verifyPayment({
-      orderNumber: order.orderNumber,
-      expectedAmountPaise: order.finalAmountPaise,
-      expectedCurrency: order.currency,
-      expectedCourseId: course.id,
-      expectedUserId: userRecord.id,
-      providerOrderId: providerOrderId ?? undefined,
-      providerPaymentId: providerPaymentId ?? undefined,
-      providerSignature: providerSignature ?? undefined,
-    });
-
-    if (verification.verified && verification.status === "SUCCESS") {
-      const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
-        orderId: order.id,
-        receiptNumber: generateReceiptNumber(),
-        provider: gateway.name,
-        providerOrderId: providerOrderId ?? null,
-        providerPaymentId: verification.providerPaymentId ?? null,
-        providerSignature: verification.providerSignature ?? null,
-        gatewayResponse: verification.gatewayResponse,
-      });
-
-      return {
-        statusCode: 201,
-        message: "Payment verified and course enrolled successfully",
-        data: {
-          enrollmentActivated: true,
-          requiresPaymentConfirmation: false,
-          order: formatOrderReceipt(finalized.order),
-          receipt: formatOrderReceipt(finalized.order),
-          enrollment: finalized.enrollment,
-          gatewayCheckout: null,
-        },
-      };
-    }
-
-    if (verification.status === "FAILED") {
-      const failedOrder =
-        (await PaymentRepository.markOrderFailed(
-          order.id,
-          verification.failureReason ?? "Payment verification failed",
-          verification.gatewayResponse,
-          verification.providerPaymentId,
-          verification.providerSignature
-        )) ?? order;
-
-      return {
-        statusCode: 402,
-        message: failedOrder.failureReason ?? "Payment failed",
-        data: {
-          enrollmentActivated: false,
-          requiresPaymentConfirmation: false,
-          order: formatOrderReceipt(failedOrder),
-          receipt: null,
-          enrollment: null,
-          gatewayCheckout: null,
-        },
-      };
-    }
-
-    const pendingOrder =
-      (await PaymentRepository.markOrderPendingWithDetails(
-        order.id,
-        verification.failureReason,
-        verification.gatewayResponse,
-        verification.providerPaymentId,
-        verification.providerSignature
-      )) ?? order;
-
-    return {
-      statusCode: 202,
-      message: pendingOrder.failureReason ?? "Payment is pending verification",
-      data: {
-        enrollmentActivated: false,
-        requiresPaymentConfirmation: true,
-        order: formatOrderReceipt(pendingOrder),
-        receipt: null,
-        enrollment: null,
-        gatewayCheckout: null,
-      },
-    };
-  }
-
   /// Initialize gateway order (never mark an unverified payment as SUCCESS)
   const gatewayOrder = await gateway.createOrder({
     orderNumber: order.orderNumber,
@@ -379,8 +273,8 @@ export const createEnrollmentPurchaseService = async (
   return {
     statusCode: 202,
     message: gatewayOrder.configured
-      ? "Payment order created. Complete and verify payment to activate enrollment."
-      : "Order created in PENDING state. Configure payment gateway credentials to verify and complete payment.",
+      ? "Payment order created. Complete checkout; enrollment activates only after signed payment webhook confirmation."
+      : "Order created in PENDING state. Configure payment gateway credentials and webhook to activate enrollment.",
     data: {
       enrollmentActivated: false,
       requiresPaymentConfirmation: true,
@@ -407,16 +301,6 @@ export const verifyCoursePaymentService = async (
     64,
     true
   )!;
-  const providerPaymentId = normalizePaymentText(
-    input.providerPaymentId,
-    "providerPaymentId",
-    128
-  );
-  const providerSignature = normalizePaymentText(
-    input.providerSignature,
-    "providerSignature",
-    255
-  );
   const requestedProviderOrderId = normalizePaymentText(
     input.providerOrderId,
     "providerOrderId",
@@ -443,7 +327,6 @@ export const verifyCoursePaymentService = async (
       "Provider order does not match this payment order"
     );
   }
-  const providerOrderId = order.providerOrderId ?? requestedProviderOrderId;
 
   if (order.status === "SUCCESS") {
     const existingEnrollment = await PaymentRepository.findActiveEnrollment(
@@ -452,7 +335,7 @@ export const verifyCoursePaymentService = async (
     );
     return {
       statusCode: 200,
-      message: "Payment already verified and enrollment is active",
+      message: "Payment already confirmed via webhook and enrollment is active",
       data: {
         enrollmentActivated: true,
         order: formatOrderReceipt(order),
@@ -462,80 +345,33 @@ export const verifyCoursePaymentService = async (
     };
   }
 
-  const gateway = getPaymentGatewayProvider(
-    isSupportedPaymentProvider(order.provider) ? order.provider : undefined
-  );
-  const verification = await gateway.verifyPayment({
-    orderNumber: order.orderNumber,
-    expectedAmountPaise: order.finalAmountPaise,
-    expectedCurrency: order.currency,
-    expectedCourseId: order.courseId,
-    expectedUserId: order.userId,
-    providerOrderId: providerOrderId ?? undefined,
-    providerPaymentId: providerPaymentId ?? undefined,
-    providerSignature: providerSignature ?? undefined,
-  });
-
-  if (verification.verified && verification.status === "SUCCESS") {
-    const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
-      orderId: order.id,
-      receiptNumber: generateReceiptNumber(),
-      provider: gateway.name,
-      providerOrderId: providerOrderId ?? null,
-      providerPaymentId: verification.providerPaymentId ?? null,
-      providerSignature: verification.providerSignature ?? null,
-      gatewayResponse: verification.gatewayResponse,
-    });
-
-    return {
-      statusCode: 200,
-      message: "Payment verified and course enrolled successfully",
-      data: {
-        enrollmentActivated: true,
-        order: formatOrderReceipt(finalized.order),
-        receipt: formatOrderReceipt(finalized.order),
-        enrollment: finalized.enrollment,
-      },
-    };
-  }
-
-  if (verification.status === "FAILED") {
-    const failedOrder =
-      (await PaymentRepository.markOrderFailed(
-        order.id,
-        verification.failureReason ?? "Payment failed",
-        verification.gatewayResponse,
-        verification.providerPaymentId,
-        verification.providerSignature
-      )) ?? order;
-
+  if (
+    order.status === "FAILED" ||
+    order.status === "REFUNDED" ||
+    order.status === "CANCELLED"
+  ) {
     return {
       statusCode: 402,
-      message: failedOrder.failureReason ?? "Payment failed",
+      message:
+        order.failureReason ??
+        `Payment order is ${order.status.toLowerCase()}`,
       data: {
         enrollmentActivated: false,
-        order: formatOrderReceipt(failedOrder),
+        order: formatOrderReceipt(order),
         receipt: null,
         enrollment: null,
       },
     };
   }
 
-  const pendingOrder =
-    (await PaymentRepository.markOrderPendingWithDetails(
-      order.id,
-      verification.failureReason,
-      verification.gatewayResponse,
-      verification.providerPaymentId,
-      verification.providerSignature
-    )) ?? order;
-
+  /// Paid enrollment activation is webhook-only: this endpoint never calls the
+  /// gateway or mutates order state. It simply reports webhook-confirmed state.
   return {
     statusCode: 202,
-    message: pendingOrder.failureReason ?? "Payment is pending verification",
+    message: "Awaiting signed payment webhook confirmation",
     data: {
       enrollmentActivated: false,
-      order: formatOrderReceipt(pendingOrder),
+      order: formatOrderReceipt(order),
       receipt: null,
       enrollment: null,
     },
@@ -595,6 +431,10 @@ export const handlePaymentWebhookService = async (
     typeof timestamp !== "string" ||
     !gateway.verifyWebhookSignature(rawBody, signature, timestamp)
   ) {
+    logger.warn("Payment webhook rejected", {
+      provider: providerName,
+      reason: "Invalid or missing webhook signature/timestamp",
+    });
     throw new AppHttpError(401, "Invalid webhook signature");
   }
 
@@ -619,8 +459,14 @@ export const handlePaymentWebhookService = async (
   }
 
   const providerOrderId = event.providerOrderId?.trim();
-  if (!providerOrderId) {
+  if (!providerOrderId || providerOrderId.length > 128) {
     return { handled: false, reason: "No provider order_id in webhook payload" };
+  }
+  if (event.providerPaymentId && event.providerPaymentId.length > 128) {
+    return {
+      handled: false,
+      reason: "Invalid provider payment id in webhook payload",
+    };
   }
 
   const order = await PaymentRepository.findOrderByProviderOrderId(
@@ -664,26 +510,65 @@ export const handlePaymentWebhookService = async (
       };
     }
 
-    await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
-      orderId: order.id,
-      receiptNumber: generateReceiptNumber(),
+    if (order.status === "REFUNDED" || order.status === "CANCELLED") {
+      return {
+        handled: false,
+        reason: `Order is ${order.status.toLowerCase()}; success event ignored`,
+      };
+    }
+
+    const finalized =
+      await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
+        orderId: order.id,
+        receiptNumber: generateReceiptNumber(),
+        provider: gateway.name,
+        providerOrderId,
+        providerPaymentId: event.providerPaymentId,
+        gatewayResponse: root,
+      });
+    logger.info("Payment webhook finalized order", {
       provider: gateway.name,
-      providerOrderId,
-      providerPaymentId: event.providerPaymentId,
-      gatewayResponse: root,
+      orderNumber: order.orderNumber,
+      alreadyProcessed: finalized.alreadyProcessed,
     });
-    return { handled: true, status: "SUCCESS", orderNumber: order.orderNumber };
+    return {
+      handled: true,
+      status: "SUCCESS",
+      orderNumber: order.orderNumber,
+      alreadyProcessed: finalized.alreadyProcessed,
+    };
   }
 
   if (event.kind === "FAILED") {
-    if (order.status !== "SUCCESS") {
-      await PaymentRepository.markOrderFailed(
-        order.id,
-        event.failureReason ?? "Payment failed via webhook",
-        root,
-        event.providerPaymentId
-      );
+    if (order.status === "SUCCESS") {
+      return {
+        handled: false,
+        reason: "Order is already successful; failure event ignored",
+      };
     }
+    if (order.status === "REFUNDED" || order.status === "CANCELLED") {
+      return {
+        handled: false,
+        reason: `Order is ${order.status.toLowerCase()}; failure event ignored`,
+      };
+    }
+
+    const failedOrder = await PaymentRepository.markOrderFailed(
+      order.id,
+      event.failureReason ?? "Payment failed via webhook",
+      root,
+      event.providerPaymentId
+    );
+    if (failedOrder?.status === "SUCCESS") {
+      return {
+        handled: false,
+        reason: "Order is already successful; failure event ignored",
+      };
+    }
+    logger.info("Payment webhook marked order failed", {
+      provider: gateway.name,
+      orderNumber: order.orderNumber,
+    });
     return { handled: true, status: "FAILED", orderNumber: order.orderNumber };
   }
 

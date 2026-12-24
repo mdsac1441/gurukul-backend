@@ -5,7 +5,7 @@ This is the single combined reference for **every API that is actually mounted i
 - User authentication, OTP, refresh, logout and profile
 - Admin authentication, refresh and role/permission system
 - Course catalog, admin course management, enrollment and learning
-- Payment purchase, verification, webhooks and admin payment orders
+- Payment purchase, webhook-only activation, verification status checks and admin payment orders
 - Practice tests, quizzes, PYQs, attempts, solutions, bookmarks and stats
 - System APIs (`/health`, `/api/v1/ping`, `/api/v1/time`, `/swagger`)
 - Complete end-to-end journeys showing **which API to call first, what result it returns, and which API to call next**
@@ -494,15 +494,18 @@ Base path for every route in this section: **`/api/v1/course`**.
 
 4.  POST   /api/v1/payment/purchase                                 [Bearer user]
                ├─ free / 100% coupon → 201, order SUCCESS + enrollment ACTIVE immediately
-               └─ paid → 202, order PENDING + gatewayCheckout (Cashfree/Razorpay)
+               └─ paid → 202, order PENDING + gatewayCheckout (Cashfree/Razorpay); no enrollment yet
 
-5.  POST   /api/v1/payment/verify                                   [Bearer user]
-               (after completing gateway checkout)
-               └─ 200 enrolled / 202 pending / 402 failed
-    and/or POST /api/v1/payment/webhook/:provider                   [gateway → server]
-    and/or GET  /api/v1/payment/orders/:orderNumber/status          [Bearer user]
+5.  Complete gateway checkout on the selected Cashfree/Razorpay checkout.
 
-6.  GET    /api/v1/course/my-enrollments                            [Bearer user]
+6.  POST   /api/v1/payment/webhook/:provider                        [gateway → server, signature only]
+               └─ signed webhook verifies provider/order/references/amount/currency and
+                  finalizes order SUCCESS + activates enrollment (idempotent) or marks FAILED
+
+7.  POST   /api/v1/payment/verify or GET /api/v1/payment/orders/:orderNumber/status [Bearer user]
+               └─ read-only webhook-confirmed check: 200 SUCCESS / 202 awaiting webhook / 402 FAILED
+
+8.  GET    /api/v1/course/my-enrollments                            [Bearer user]
                └─ returns enrollments with enrollmentId, courseId, slug, progress, validity
 
 7.  GET    /api/v1/course/my-enrollments/:courseOrEnrollmentId      [Bearer user]
@@ -577,14 +580,15 @@ PAYMENT_PROVIDER=auto
 # Cashfree
 CASHFREE_CLIENT_ID=
 CASHFREE_CLIENT_SECRET=
-CASHFREE_WEBHOOK_SECRET=      # optional; defaults to CASHFREE_CLIENT_SECRET
+CASHFREE_WEBHOOK_SECRET=      # optional override; leave empty (Cashfree signs with CASHFREE_CLIENT_SECRET)
+CASHFREE_WEBHOOK_TOLERANCE_SECONDS=300  # Cashfree signed timestamp freshness window
 CASHFREE_ENV=sandbox          # sandbox | production
 CASHFREE_API_VERSION=2023-08-01
 
 # Razorpay
 RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=
-RAZORPAY_WEBHOOK_SECRET=
+RAZORPAY_WEBHOOK_SECRET=      # required; must match Razorpay Dashboard webhook secret
 # RAZORPAY_API_BASE=          # optional; defaults to https://api.razorpay.com/v1
 ```
 
@@ -596,12 +600,11 @@ Selection rules:
    - `PAYMENT_PROVIDER=cashfree` or `razorpay`: use that provider if configured; otherwise fall through to auto-detect.
    - `auto` or empty: auto-detect configured credentials. If both configured, Cashfree is preferred.
    - Neither configured: order is created `PENDING` with `provider: "unconfigured"`, purchase returns `202` with `gatewayCheckout.requiresGatewayConfiguration = true`.
-2. **Verify**:
-   - Uses the provider stored on the order (`cashfree` or `razorpay`); never switches to the other gateway even if env changes.
-   - If stored provider is `unconfigured`/other, it falls back to current dynamic selection.
-3. **Webhook**:
-   - Uses `:provider` from URL. Must match the order's stored provider.
-   - Invalid/missing signature fails `401`.
+2. **Webhook**:
+   - Uses `:provider` from URL and must match the order's stored provider (`cashfree` or `razorpay`). Never switches gateways.
+   - Requires valid raw-body signature; Cashfree additionally requires a fresh `x-webhook-timestamp` within ±`CASHFREE_WEBHOOK_TOLERANCE_SECONDS` (default 300s). Missing credentials/secrets fail closed (`401`).
+3. **`/verify` status check**:
+   - Read-only; never calls the gateway and never mutates the order. Reports webhook-confirmed order status from the local DB only.
 
 Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unconfigured` (plus `manual` possible for admin-created orders). Money fields are INR in API payloads; DB stores paise.
 
@@ -615,38 +618,37 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
           └─ get user accessToken (or signup → verify email)
 
 3. POST /api/v1/payment/purchase                     [Bearer user]
-          Body: { courseId, paymentMethod, medium, couponCode?, expectedTotalAmount?,
-                  paymentVerification? }
+          Body: { courseId, paymentMethod, medium, couponCode?, expectedTotalAmount? }
           ├─ Free course or 100% coupon → 201:
           │     data { enrollmentActivated:true, requiresPaymentConfirmation:false,
           │            order(SUCCESS, provider free_checkout), receipt, enrollment,
           │            gatewayCheckout:null }
-          │     No gateway needed; go to step 7.
-          └─ Paid, no inline verification → 202:
-                data { order(PENDING), gatewayCheckout(cashfree|razorpay), ... }
+          │     No gateway needed; go to step 8.
+          └─ Paid → 202:
+                data { enrollmentActivated:false, requiresPaymentConfirmation:true,
+                       order(PENDING), gatewayCheckout(cashfree|razorpay),
+                       receipt:null, enrollment:null }
                 Next: complete checkout using gatewayCheckout.
                 Gateway init failure → 502 (local order FAILED).
                 Unconfigured gateway → 202 with requiresGatewayConfiguration:true.
-          └─ Paid with inline paymentVerification:
-                verified+SUCCESS → 201 + enrollment
-                pending → 202
-                failed → 402 + order FAILED
+                Client cannot activate paid enrollment via purchase body.
 
 4. Complete checkout on the selected gateway (Cashfree paymentSessionId or Razorpay key/order_id).
 
-5. POST /api/v1/payment/verify                       [Bearer user]
-          Body: { orderNumber, providerOrderId?, providerPaymentId?, providerSignature? }
-          ├─ 200 → verified, order SUCCESS, enrollment ACTIVE
-          ├─ 202 → pending / not captured / unreachable / unconfigured
-          └─ 402 → failed / signature-amount-reference mismatch, order FAILED
-
-6. Parallel asynchronous server-to-server:
+5. Server-to-server signed webhook (the ONLY paid activation path):
    POST /api/v1/payment/webhook/cashfree             [signature headers, no Bearer]
    POST /api/v1/payment/webhook/razorpay             [signature header, no Bearer]
           └─ authenticated+processed: 200 data { handled:true, status:"SUCCESS"|"FAILED", orderNumber }
              authenticated but ignored/mismatched/unknown event: 200 data { handled:false, reason }
-             invalid/missing signature: 401
+             invalid/missing/stale signature: 401
              malformed JSON: 400; > 10,000 bytes: 413; unsupported provider: 404
+
+6. After webhook processing, check status (read-only; never contacts gateway):
+   POST /api/v1/payment/verify                       [Bearer user]
+          Body: { orderNumber, providerOrderId? } (legacy providerPaymentId/providerSignature ignored)
+          ├─ 200 → order already SUCCESS via webhook + enrollment ACTIVE
+          ├─ 202 → awaiting signed webhook confirmation
+          └─ 402 → order FAILED/REFUNDED/CANCELLED
 
 7. If still pending, poll:
    GET /api/v1/payment/orders/:orderNumber/status     [Bearer user]
@@ -667,44 +669,46 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
 | `medium` | string (1..50) | Yes | Must match one of course `mediums` (case-insensitive). |
 | `couponCode` | string (max 50) | No | Validated server-side: active, date window, course scope, maxUses, minOrderAmount. |
 | `expectedTotalAmount` | INR number >= 0 | No | Stored as reference only; server always computes charge. |
-| `paymentVerification` | object | No | Inline verify `{ providerOrderId?, providerPaymentId?, providerSignature? }`; if present, purchase verifies immediately instead of returning fresh checkout. |
 
-Purchase checks: course exists/published (`404`), enrollment window open (`400`), medium allowed (`400`), no active non-expired enrollment (`409`). Server computes base price, course discount, coupon discount and final amount in paise. Free/full-discount path finalizes transaction + enrollment immediately.
+Purchase checks: course exists/published (`404`), enrollment window open (`400`), medium allowed (`400`), no active non-expired enrollment (`409`). Server computes base price, course discount, coupon discount and final amount in paise. Free/full-discount path finalizes transaction + enrollment immediately. Paid path always creates the local order in `PENDING` and never activates enrollment; legacy `paymentVerification` input is not accepted.
 
 Gateway checkout payload key fields:
 
 - Cashfree: `provider:"cashfree"`, `orderId`/`orderNumber`/`providerOrderId` (merchant `ORD-...`), `cfOrderId`, `paymentSessionId`, `amount`, `amountPaise`, `currency`, `preferredMethod`, `orderStatus`.
 - Razorpay: `provider:"razorpay"`, `orderId`/`providerOrderId`/`razorpayOrderId` (`order_...`), `razorpayKeyId`/`key`, `orderNumber`, `amount`, `amountPaise`, `currency`, `preferredMethod`, `orderStatus`, `notes` (`order_number`, `course_id`, `user_id`, `payment_method`), `prefill`.
 
-#### Verify behavior
+#### `/verify` behavior (read-only status check)
 
 - Finds local order by `orderNumber` + authenticated user (`404` if missing/not owner).
-- If order already has `providerOrderId` and request sends a different one → `400`.
+- If order has `providerOrderId` and request sends a different one → `400`.
 - If already `SUCCESS` → idempotent `200` with existing order/receipt/enrollment.
-- Cashfree: calls Cashfree order + payments APIs; validates order id, amount, currency, tags (`order_number`, `course_id`, `user_id`), payment status `SUCCESS`, `is_captured !== false`, and exact payment ID when supplied.
-- Razorpay: validates checkout signature when `providerPaymentId` + `providerSignature` supplied (`HMAC_SHA256(providerOrderId|providerPaymentId, keySecret)`), fetches order/payments, checks receipt/reference IDs, amount (paise), currency, captured state, and matching payment ID when supplied.
-- Verified `SUCCESS` → atomic finalize + enroll (`200`).
-- Pending/not captured/unreachable/unconfigured → order remains `PENDING` (`202`).
-- Failed/mismatch/failed payment → order marked `FAILED` (`402`).
+- If `FAILED`/`REFUNDED`/`CANCELLED` → `402` with stored failure reason.
+- Otherwise → `202` "Awaiting signed payment webhook confirmation".
+- Never calls Cashfree/Razorpay and never modifies order/enrollment. `providerPaymentId`/`providerSignature` fields in the legacy schema are ignored.
 
-#### Webhook behavior
+#### Webhook behavior (secure paid activation for both providers)
 
 | Provider | URL | Required headers | Signature |
 | --- | --- | --- | --- |
-| Cashfree | `POST /api/v1/payment/webhook/cashfree` | `x-webhook-signature`, `x-webhook-timestamp` | `Base64(HMAC_SHA256(timestamp + rawBody, cashfreeWebhookSecret))` |
-| Razorpay | `POST /api/v1/payment/webhook/razorpay` | `x-razorpay-signature` | `Hex(HMAC_SHA256(rawBody, razorpayWebhookSecret))` |
+| Cashfree | `POST /api/v1/payment/webhook/cashfree` | `x-webhook-signature`, `x-webhook-timestamp` | `Base64(HMAC_SHA256(timestamp + rawBody, CASHFREE_WEBHOOK_SECRET || CASHFREE_CLIENT_SECRET))` |
+| Razorpay | `POST /api/v1/payment/webhook/razorpay` | `x-razorpay-signature` | `Hex(HMAC_SHA256(rawBody, RAZORPAY_WEBHOOK_SECRET))` |
 
-- Raw body is preserved/capped at 10,000 bytes.
-- Cashfree success events: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_SUCCESS`; failure events: `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_FAILED`, `PAYMENT_USER_DROPPED_WEBHOOK`, `PAYMENT_USER_DROPPED`.
-- Razorpay success events: `payment.captured`, `order.paid`; failure event: `payment.failed`.
-- Handler finds local order by provider order ID, checks `order.provider === :provider`, validates amount/currency and any supplied order/course/user references; success finalizes + enrolls idempotently; failed marks `FAILED` only if not already `SUCCESS`.
-- Both verify and webhook can safely finalize the same order because finalize checks `status === SUCCESS` inside the transaction.
+- Raw body preserved (`parse: "none"`), signature compared timing-safely, capped at 10,000 bytes (`413`).
+- Cashfree timestamp: Unix seconds or milliseconds; must be within ±`CASHFREE_WEBHOOK_TOLERANCE_SECONDS` (default 300s) of server time, else `401` (replay protection). Cashfree normally signs with `CASHFREE_CLIENT_SECRET`; leave `CASHFREE_WEBHOOK_SECRET` empty unless using a different signing secret.
+- Razorpay requires `RAZORPAY_WEBHOOK_SECRET` matching Dashboard → Webhooks; missing/wrong secret → `401`.
+- Cashfree success events: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_SUCCESS`; failure events: `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_FAILED`, `PAYMENT_USER_DROPPED_WEBHOOK`, `PAYMENT_USER_DROPPED`. Success requires matching order/payment IDs, `payment_status SUCCESS`, captured, valid payment ID, and matching order/payment amount+currency.
+- Razorpay success events: `payment.captured`, `order.paid`; failure event: `payment.failed`. Success requires captured payment, non-empty payment ID, consistent order/payment order IDs, and consistent order/payment amount+currency when order entity present.
+- Handler finds local order by provider order ID, requires `order.provider === :provider`, validates any order/course/user references present, and requires event amount (paise) + currency to exactly match the local order. Mismatch → `200 handled:false`.
+- Success → row-locked transaction finalizes order `SUCCESS`, creates/reactivates `ACTIVE` enrollment, writes receipt/provider IDs; already `SUCCESS` returns existing order/enrollment with `alreadyProcessed:true` (idempotent; no duplicate enrollment/coupon usage); `REFUNDED`/`CANCELLED` ignored.
+- Failure → marks order `FAILED` only when not `SUCCESS`/`REFUNDED`/`CANCELLED`; late failure never regresses `SUCCESS`.
+- Duplicate/retried/concurrent events are safe due order-state idempotency, conditional updates and row locking.
+- Authenticated ignored/mismatched/unknown events return `200 handled:false` so gateway does not retry endlessly.
 
 #### Finalization transaction
 
 `finalizeOrderSuccessAndEnrollTx`:
 
-1. Locks order; if already `SUCCESS`, returns existing order + enrollment.
+1. Locks order (`FOR UPDATE`); if already `SUCCESS`, returns existing order + enrollment.
 2. Ensures course still `PUBLISHED` and not deleted (`404` otherwise).
 3. Rejects active non-expired existing enrollment (`409`).
 4. If coupon used, increments `usedCount` atomically only while still valid/active and under `maxUses` (`400` otherwise).
@@ -716,10 +720,10 @@ Gateway checkout payload key fields:
 
 | Method & full path | Auth | Input | What it does | Result → next effect |
 | --- | --- | --- | --- | --- |
-| `POST /api/v1/payment/purchase` | User access Bearer | `{ courseId, paymentMethod, medium, couponCode?, expectedTotalAmount?, paymentVerification? }` | Computes pricing server-side, validates course/medium/coupon/enrollment; free/full discount finalizes immediately; paid creates provider order or inline-verifies. | `201` free/inline success with order+receipt+enrollment; `202` paid PENDING + gatewayCheckout or pending inline; `402` failed inline; `502` gateway init failure. Next: gateway checkout → verify/webhook/status. |
-| `POST /api/v1/payment/verify` | User access Bearer | `{ orderNumber, providerOrderId?, providerPaymentId?, providerSignature? }` | Verifies own order against stored provider; validates references/amount/currency/payment status; finalizes on success. | `200` SUCCESS + receipt + enrollment; `202` remains PENDING; `402` order FAILED. Next: poll status or access course on 200. |
-| `GET /api/v1/payment/orders/:orderNumber/status` | User access Bearer | Path order number. | Returns authenticated user's own order details, receipt (if SUCCESS) and active enrollment (if SUCCESS). | `200 { order, receipt, enrollment }`; `404` if missing/not owned. Next: if SUCCESS open course; if PENDING wait/retry verify or webhook. |
-| `POST /api/v1/payment/webhook/:provider` | Provider signature only | Raw provider JSON + signature headers; `:provider` = `cashfree` or `razorpay`. | Verifies raw-body signature, matches local order/provider/references/amount/currency, finalizes success or marks failure. | Authenticated request: `200 { handled:true, status, orderNumber }` or `200 { handled:false, reason }`. Invalid signature `401`, unsupported provider `404`, malformed JSON `400`, too large `413`. Next: user status becomes SUCCESS/FAILED. |
+| `POST /api/v1/payment/purchase` | User access Bearer | `{ courseId, paymentMethod, medium, couponCode?, expectedTotalAmount? }` | Computes pricing server-side, validates course/medium/coupon/enrollment; free/full discount finalizes immediately; paid creates provider order in `PENDING` without enrollment. Legacy `paymentVerification` is not accepted. | `201` free success with order+receipt+enrollment; `202` paid PENDING + gatewayCheckout; `502` gateway init failure. Next: gateway checkout → signed webhook → verify/status. |
+| `POST /api/v1/payment/verify` | User access Bearer | `{ orderNumber, providerOrderId? }` (legacy `providerPaymentId?`, `providerSignature?` accepted but ignored) | Read-only check of own order's webhook-confirmed status; never calls gateway or mutates order/enrollment. Validates stored `providerOrderId` mismatch (`400`). | `200` already SUCCESS + receipt + enrollment; `202` awaiting signed webhook; `402` FAILED/REFUNDED/CANCELLED. Next: poll status or access course on 200. |
+| `GET /api/v1/payment/orders/:orderNumber/status` | User access Bearer | Path order number. | Returns authenticated user's own order details, receipt (if SUCCESS) and active enrollment (if SUCCESS). | `200 { order, receipt, enrollment }`; `404` if missing/not owned. Next: if SUCCESS open course; if PENDING wait for webhook. |
+| `POST /api/v1/payment/webhook/:provider` | Provider signature only | Raw provider JSON + signature headers; `:provider` = `cashfree` or `razorpay`. | Verifies timing-safe raw-body signature (Cashfree also timestamp freshness), matches local order/provider/references/amount/currency, finalizes success + enrollment idempotently or marks failure without regressing SUCCESS. | Authenticated request: `200 { handled:true, status, orderNumber, alreadyProcessed? }` or `200 { handled:false, reason }`. Invalid/missing/stale signature `401`, unsupported provider `404`, malformed JSON `400`, too large `413`. Next: user status becomes SUCCESS/FAILED. |
 
 ### 7.4 Admin payment flow & all 6 endpoints
 
@@ -759,61 +763,58 @@ Admin payment routes require permission `payment:manage` — only `SUPER_ADMIN` 
 | `POST /api/v1/admin/payment-orders/:orderId/verify` | `payment:manage` | Optional `{ providerOrderId?, providerPaymentId?, providerSignature?, receiptNumber?, gatewayResponse?, metadata? }`. | Manual override: does not contact gateway. For not-SUCCESS orders only CREATED/PENDING/FAILED allowed; generates receipt if omitted; runs finalize+enroll; optionally updates metadata. | `200` `{ order, enrollment }`. Already SUCCESS idempotently returns current order + enrollment. REFUNDED/CANCELLED `409`. Next: user enrollment active. |
 | `DELETE /api/v1/admin/payment-orders/:orderId` | `payment:manage` | Path order UUID. | Soft-deletes payment order. | `200 { id, deleted:true }`. Does not revoke an existing enrollment. |
 
-### 7.5 Cashfree Sandbox — Local End-to-End Payment Test
+### 7.5 Secure Webhook Payment Test — Cashfree & Razorpay
 
-Use this checklist to verify that a **paid course purchase through Cashfree sandbox** works end to end.
+Paid enrollment activates **only** after a validly signed gateway webhook is processed. `POST /api/v1/payment/verify` is read-only and cannot activate enrollment. Because providers cannot reach `localhost`, configure a public HTTPS tunnel/reverse proxy for the test port and register the dashboard webhook URL:
 
-#### Prerequisites (check first)
+- Cashfree: `https://<public-domain>/api/v1/payment/webhook/cashfree`
+- Razorpay: `https://<public-domain>/api/v1/payment/webhook/razorpay`
+
+#### A. Cashfree sandbox — local end-to-end test
+
+Prerequisites:
 
 ```dotenv
 PAYMENT_PROVIDER=cashfree
 CASHFREE_ENV=sandbox
 CASHFREE_CLIENT_ID=<sandbox client id>
 CASHFREE_CLIENT_SECRET=<sandbox secret>
-# optional; if empty, CASHFREE_CLIENT_SECRET is used for webhook signatures
+# Leave empty normally; Cashfree signs webhooks with CASHFREE_CLIENT_SECRET.
 CASHFREE_WEBHOOK_SECRET=
+CASHFREE_WEBHOOK_TOLERANCE_SECONDS=300
 ```
 
 Checks:
 
-1. Start the server on its configured port (current local `.env` uses `PORT=5001`; macOS AirPlay can occupy `5000`):
-   ```bash
-   bun run src/server.ts
-   ```
+1. Start the server on its configured port (current local `.env` uses `PORT=5001`; macOS AirPlay can occupy `5000`): `bun run src/server.ts`.
 2. `curl http://localhost:5001/health` must return healthy.
-3. There must be at least one **PUBLISHED paid course** with `isFree: false`, `price > 0` and a valid `mediums` entry. Currently `GET /api/v1/course/courses` returns nothing if all courses are still `DRAFT`; publish one first via admin `PATCH /api/v1/admin/courses/:courseId { "status": "PUBLISHED" }`.
+3. At least one **PUBLISHED paid course** must exist (`isFree: false`, `price > 0`, valid `mediums`). If `GET /api/v1/course/courses` is empty, publish one via admin `PATCH /api/v1/admin/courses/:courseId { "status": "PUBLISHED" }`.
 4. Use a verified user's access token (from `POST /api/v1/auth/login/email`), not an admin token.
-5. For a manual local test, keep `CASHFREE_WEBHOOK_SECRET` consistent with the Cashfree dashboard webhook secret if you later wire up a public webhook URL. The client `POST /api/v1/payment/verify` path does not depend on receiving a webhook.
+5. For real webhook delivery, expose port `5001` over public HTTPS and configure the Cashfree sandbox dashboard webhook URL above. Do not put a separate value in `CASHFREE_WEBHOOK_SECRET` unless you intentionally sign with one — Cashfree uses your client secret.
 
-#### Step 1 — Get a published paid course
+Step 1 — Get a published paid course:
 
 ```bash
 BASE=http://localhost:5001
-
 curl -sS "$BASE/api/v1/course/courses?limit=50" | jq
-# If empty, admin login and publish a paid course:
-# POST /api/v1/admin/auth/login -> adminToken
-# GET  /api/v1/admin/courses    -> pick a paid courseId
-# PATCH /api/v1/admin/courses/<courseId>
-#   Authorization: Bearer <adminToken>
-#   { "status": "PUBLISHED" }
+# If empty: admin login -> GET /api/v1/admin/courses -> PATCH /api/v1/admin/courses/<courseId>
+# with Authorization: Bearer <adminToken> and { "status": "PUBLISHED" }
 ```
 
-Note the course `id`, `price`, `isFree` and `mediums[0]`. In the next call `medium` must match one of the course's `mediums` (for example `"English"` or `"Hinglish"`).
+Note the course `id`, `price`, `isFree` and `mediums[0]`.
 
-#### Step 2 — Login as a verified user
+Step 2 — Login as a verified user:
 
 ```bash
 curl -sS -X POST "$BASE/api/v1/auth/login/email" \
   -H 'Content-Type: application/json' \
   -d '{"email":"<verified-user-email>","password":"<password>"}' | jq
-
 export USER_ACCESS='<data.cookies.accessToken>'
 ```
 
-If the account is unverified, complete `POST /api/v1/auth/login/email` → OTP → `POST /api/v1/auth/verify/email` first (or sign up then verify).
+If unverified, complete login OTP → `POST /api/v1/auth/verify/email` (or signup then verify).
 
-#### Step 3 — Create the Cashfree purchase order
+Step 3 — Create the Cashfree purchase order:
 
 ```bash
 curl -sS -X POST "$BASE/api/v1/payment/purchase" \
@@ -826,18 +827,13 @@ curl -sS -X POST "$BASE/api/v1/payment/purchase" \
   }' | jq
 ```
 
-Expected for a paid course in sandbox:
+Expected for a paid course:
 
 - HTTP `202`
-- `data.order.status === "PENDING"`
-- `data.order.provider === "cashfree"`
+- `data.order.status === "PENDING"`, `data.order.provider === "cashfree"`
 - `data.order.orderNumber` looks like `ORD-...`
-- `data.receipt === null`, `data.enrollment === null`
-- `data.gatewayCheckout.provider === "cashfree"`
-- `data.gatewayCheckout.paymentSessionId` is present
-- `data.gatewayCheckout.amount` / `amountPaise` match the server-computed final price
-
-Save:
+- `data.receipt === null`, `data.enrollment === null`, `data.enrollmentActivated === false`
+- `data.gatewayCheckout.provider === "cashfree"` with `paymentSessionId` present and matching `amount`/`amountPaise`
 
 ```bash
 export ORDER_NUMBER='<data.order.orderNumber>'
@@ -845,27 +841,24 @@ export PROVIDER_ORDER_ID='<data.gatewayCheckout.providerOrderId>'
 export PAYMENT_SESSION_ID='<data.gatewayCheckout.paymentSessionId>'
 ```
 
-If you get `202` with `gatewayCheckout.requiresGatewayConfiguration: true` (or `provider: "unconfigured"`), `.env` Cashfree credentials are missing/not loaded. If purchase returns `400`/`409`, check course is paid + published, medium matches, and user does not already have an active enrollment.
+If you get `202` with `requiresGatewayConfiguration: true` / `provider:"unconfigured"`, Cashfree credentials are missing. `400`/`409` means paid+published course missing, medium mismatch, or user already actively enrolled.
 
-#### Step 4 — Complete the Cashfree sandbox payment
+Step 4 — Complete the Cashfree sandbox payment:
 
-Open the sandbox checkout using the returned `paymentSessionId`:
+- Cashfree JS SDK: `const cashfree = Cashfree({ mode: "sandbox" }); cashfree.checkout({ paymentSessionId: PAYMENT_SESSION_ID, redirectTarget: "_self" });`
+- Or hosted test URL: `https://payments-test.cashfree.com/order/#<PAYMENT_SESSION_ID>`
 
-- In a web client with Cashfree JS SDK:
-  ```js
-  const cashfree = Cashfree({ mode: "sandbox" });
-  cashfree.checkout({ paymentSessionId: PAYMENT_SESSION_ID, redirectTarget: "_self" });
-  ```
-- Or open the hosted test checkout URL in a browser:
-  ```text
-  https://payments-test.cashfree.com/order/#<PAYMENT_SESSION_ID>
-  ```
+Use Cashfree sandbox instruments: UPI VPA `testsuccess@gocash` for success (`testfailure@gocash` / `testinvalid@gocash` for failure). For sandbox cards use the official Cashfree test-card table (fixed metadata expiry `03/2028`, CVV `123`, cardholder name `Test`, OTP `111000`). Never use real cards in sandbox.
 
-Use Cashfree sandbox test instruments, for example UPI VPA `testsuccess@gocash` for a successful UPI payment (`testfailure@gocash` / `testinvalid@gocash` for failure testing). For sandbox cards, use the official Cashfree test-card table; its fixed metadata is expiry `03/2028`, CVV `123`, cardholder name `Test`, OTP `111000`. Do not use real cards in sandbox.
+Step 5 — Confirm the signed webhook was processed:
 
-#### Step 5 — Verify payment through your backend
+- Expose the server via HTTPS tunnel (e.g. `https://<public-domain>`) and set the Cashfree sandbox webhook URL to `https://<public-domain>/api/v1/payment/webhook/cashfree`.
+- On successful checkout, Cashfree sends `PAYMENT_SUCCESS_WEBHOOK` (or `PAYMENT_FAILED_WEBHOOK` on failure) with `x-webhook-signature` + `x-webhook-timestamp`. The backend verifies `Base64(HMAC-SHA256(timestamp + rawBody, CASHFREE_CLIENT_SECRET))`, timestamp freshness (±300s), order/provider, references, amount and currency, then atomically marks the order `SUCCESS` and activates enrollment.
+- Server log should show `Payment webhook finalized order` with `alreadyProcessed:false`. A duplicate delivery is safe and logs `alreadyProcessed:true`.
+- A late failure webhook after success is ignored and never regresses the order.
+- **Without a public webhook delivery, the order correctly stays `PENDING` and no enrollment is created.**
 
-After checkout shows success:
+Step 6 — Read-only verification and status checks:
 
 ```bash
 curl -sS -X POST "$BASE/api/v1/payment/verify" \
@@ -875,28 +868,22 @@ curl -sS -X POST "$BASE/api/v1/payment/verify" \
     \"orderNumber\": \"$ORDER_NUMBER\",
     \"providerOrderId\": \"$PROVIDER_ORDER_ID\"
   }" | jq
-```
 
-Expected results:
-
-| Response | Meaning | What to do |
-| --- | --- | --- |
-| HTTP `200`, `data.order.status === "SUCCESS"`, `data.enrollment.status === "ACTIVE"`, `data.receipt` present | Payment verified and enrollment activated | Go to Step 6 |
-| HTTP `202`, `data.order.status === "PENDING"` | Checkout not completed/captured yet, or gateway still processing | Finish checkout, wait a few seconds, call verify again or poll status |
-| HTTP `402`, `data.order.status === "FAILED"` | Payment failed or verification mismatch | Retry purchase / use success test instrument |
-| HTTP `400` | e.g. `providerOrderId` mismatch with stored order at provider | Send the exact `data.gatewayCheckout.providerOrderId` (Cashfree: `ORD-...`) |
-| HTTP `404` | Order not found for this user | Check `ORDER_NUMBER` and that you use the same user token |
-
-You can also check status independently:
-
-```bash
 curl -sS "$BASE/api/v1/payment/orders/$ORDER_NUMBER/status" \
   -H "Authorization: Bearer $USER_ACCESS" | jq
 ```
 
-`receipt` and `enrollment` are populated only after `order.status === "SUCCESS"`.
+| Response | Meaning |
+| --- | --- |
+| HTTP `200`, `data.order.status === "SUCCESS"`, `data.enrollment.status === "ACTIVE"`, `data.receipt` present | Signed webhook confirmed payment and activated enrollment |
+| HTTP `202`, `data.order.status === "PENDING"`, `receipt: null`, `enrollment: null` | Webhook not received/processed yet; finish checkout or check webhook tunnel/dashboard/logs |
+| HTTP `402`, `data.order.status === "FAILED"` | Signed failure webhook marked order failed (or order REFUNDED/CANCELLED) |
+| HTTP `400` | Request `providerOrderId` differs from stored order's `providerOrderId` |
+| HTTP `404` | Order not found for this user (check token/order number) |
 
-#### Step 6 — Confirm the course was actually purchased
+`/verify` never calls Cashfree and never activates enrollment; it only reports the stored webhook-confirmed state. `receipt` and `enrollment` appear only after `order.status === "SUCCESS"`.
+
+Step 7 — Confirm the course was actually purchased:
 
 ```bash
 curl -sS "$BASE/api/v1/course/my-enrollments" \
@@ -906,24 +893,31 @@ curl -sS "$BASE/api/v1/course/my-enrollments/<courseId-or-enrollmentId>" \
   -H "Authorization: Bearer $USER_ACCESS" | jq
 ```
 
-Purchase is verified only when all are true:
+All must be true: status endpoint shows `SUCCESS` + non-null `receipt`; `enrollment.status === "ACTIVE"` with matching `courseId`/`userId`; `/course/my-enrollments` includes the course with matching `medium`/validity; enrolled course detail returns subjects/chapters/lectures; course `enrolledCount` incremented and a repeat purchase returns `409`.
 
-1. `GET /api/v1/payment/orders/:orderNumber/status` shows `order.status === "SUCCESS"` and a non-null `receipt`.
-2. Same response has `enrollment.status === "ACTIVE"` with matching `courseId` and `userId`.
-3. `GET /api/v1/course/my-enrollments` includes that course with `enrollmentId`, matching `medium` and `validity`.
-4. `GET /api/v1/course/my-enrollments/:courseOrEnrollmentId` returns subjects/chapters/lectures (access works).
-5. Course `enrolledCount` is incremented, and a new purchase for the same already-active user+course returns `409`.
+#### B. Razorpay test — webhook setup and flow
 
-#### Webhook note (optional for local verify test)
-
-Cashfree server-to-server webhooks would go to a public HTTPS URL:
-
-```text
-POST https://<public-domain>/api/v1/payment/webhook/cashfree
-Headers: x-webhook-signature, x-webhook-timestamp
+```dotenv
+PAYMENT_PROVIDER=razorpay        # set explicitly if Cashfree creds are also present
+RAZORPAY_KEY_ID=<test key id>
+RAZORPAY_KEY_SECRET=<test key secret>
+RAZORPAY_WEBHOOK_SECRET=<secret set on Razorpay Dashboard -> Webhooks>
 ```
 
-`localhost:5001` is not reachable by Cashfree. For webhook testing, expose the server (for example with a tunnel), configure the URL in Cashfree sandbox dashboard, and set `CASHFREE_WEBHOOK_SECRET` to the dashboard webhook secret (otherwise the backend falls back to `CASHFREE_CLIENT_SECRET` and signatures may not match → `401`). The `verify` + status check above is enough to confirm the course purchase without webhooks.
+1. In Razorpay Dashboard (Test mode) → Webhooks, create a webhook URL `https://<public-domain>/api/v1/payment/webhook/razorpay` and enable `payment.captured`, `order.paid`, `payment.failed` events (or your required payment events). Copy the shown webhook secret into `RAZORPAY_WEBHOOK_SECRET`; without it all Razorpay webhooks return `401`.
+2. `POST /api/v1/payment/purchase` returns `202` with `order.provider === "razorpay"`, `order.status === "PENDING"`, `gatewayCheckout.key` (`rzp_test_...`) and `gatewayCheckout.razorpayOrderId` (`order_...`). No enrollment is created.
+3. Complete checkout in Razorpay Test mode using your test payment method; Razorpay posts signed `payment.captured` or `order.paid` with `x-razorpay-signature = Hex(HMAC-SHA256(rawBody, RAZORPAY_WEBHOOK_SECRET))`. Backend verifies signature, captured payment, order/payment ID consistency, references, amount (paise) and currency, then finalizes `SUCCESS` + enrollment idempotently.
+4. `POST /api/v1/payment/verify` then returns `200` with `receipt` and active `enrollment`; before webhook it returns `202`. `payment.failed` marks the order `FAILED` (checkout failure) but never overwrites an already-`SUCCESS` order.
+5. Use a public tunnel for local webhook delivery. `localhost` alone cannot receive Razorpay webhooks, and `/verify` cannot substitute for webhook activation.
+
+#### C. Webhook security regression checks (both providers)
+
+- Missing/invalid signature or missing Cashfree timestamp → `401`.
+- Cashfree timestamp older/newer than `CASHFREE_WEBHOOK_TOLERANCE_SECONDS` → `401` (replay protection).
+- Unsupported provider path → `404`; malformed JSON → `400`; raw body >10,000 bytes → `413`.
+- Signed event for wrong provider, mismatched order/course/user reference, amount or currency → `200 handled:false` and order unchanged.
+- Duplicate success webhook → `200 handled:true`, `alreadyProcessed:true`, exactly one enrollment/receipt/coupon usage.
+- Late `FAILED` event after `SUCCESS` → `200 handled:false`, order stays `SUCCESS` and enrollment stays `ACTIVE`.
 
 ---
 
@@ -1160,46 +1154,52 @@ All routes below require `test:manage`.
 
 5. POST /api/v1/payment/purchase
    { courseId, paymentMethod, medium, couponCode? }
-   ├─ Free/100% coupon: 201 enrollment ACTIVE → jump to 8
+   ├─ Free/100% coupon: 201 enrollment ACTIVE → jump to 10
    └─ Paid: 202 order PENDING + gatewayCheckout
 
-6. Complete gateway checkout.
+6. Complete gateway checkout. Browser/redirect success does NOT activate enrollment.
 
-7. POST /api/v1/payment/verify
-   { orderNumber, providerOrderId, providerPaymentId, providerSignature? }
-   ├─ 200 SUCCESS → enrollment ACTIVE
-   ├─ 202 pending → GET /api/v1/payment/orders/:orderNumber/status (and/or wait webhook)
-   └─ 402 failed → show failure; retry purchase/verify per UX
+7. Gateway → server signed webhook (required for paid activation):
+   POST /api/v1/payment/webhook/cashfree or /razorpay
+   └─ verified webhook finalizes order SUCCESS + enrollment ACTIVE
+      (failure webhook marks order FAILED; mismatched events ignored)
 
-8. GET  /api/v1/course/my-enrollments
+8. POST /api/v1/payment/verify { orderNumber, providerOrderId? }   [Bearer]
+   ├─ 200 SUCCESS → enrollment ACTIVE; jump to 10
+   ├─ 202 awaiting webhook → poll GET /api/v1/payment/orders/:orderNumber/status
+   └─ 402 failed → show failure; retry purchase per UX
+
+9. Wait for signed webhook if not yet processed (see step 7).
+
+10. GET  /api/v1/course/my-enrollments
    └─ see enrollmentId + course progress/validity
 
-9. GET  /api/v1/course/my-enrollments/:enrollmentId
-   └─ get subjects[].id and batch resources
+11. GET  /api/v1/course/my-enrollments/:enrollmentId
+    └─ get subjects[].id and batch resources
 
-10. GET /api/v1/course/my-enrollments/:enrollmentId/subjects/:subjectId/chapters
+12. GET  /api/v1/course/my-enrollments/:enrollmentId/subjects/:subjectId/chapters
     └─ get chapters[].id
 
-11. GET /api/v1/course/chapters/:chapterId
+13. GET  /api/v1/course/chapters/:chapterId
     └─ get lectures[], dpps[], pdfs[]
 
-12. GET /api/v1/course/lectures/:lectureId/playback
+14. GET  /api/v1/course/lectures/:lectureId/playback
     └─ play video; get saved progress + upNext
 
-13. PATCH /api/v1/course/lectures/:lectureId/progress
+15. PATCH /api/v1/course/lectures/:lectureId/progress
     { currentTimeSec, durationSec, watchedPercent, isCompleted }
 
-14. GET  /api/v1/course/my-enrollments/:enrollmentId/materials
+16. GET  /api/v1/course/my-enrollments/:enrollmentId/materials
     PATCH /api/v1/course/materials/:materialId/completion { isCompleted:true }
 
-15. GET  /api/v1/course/continue-learning
+17. GET  /api/v1/course/continue-learning
     └─ resume most recent lecture
 
-16. When user access token expires:
+18. When user access token expires:
     POST /api/v1/auth/refresh             [Bearer refreshToken]
     └─ new accessToken with same session
 
-17. When done:
+19. When done:
     POST /api/v1/auth/logout              [Bearer accessToken]
     └─ active session cleared; access/refresh invalid
 ```
@@ -1264,12 +1264,12 @@ Note: DELETE /api/v1/admin/payment-orders/:orderId only soft-deletes the order; 
 
 | Status | Meaning in this API |
 | --- | --- |
-| `200` | Read/update success; auth handler successes; payment verify SUCCESS; idempotent operations |
-| `201` | Admin creates; user test attempt; free/full-discount purchase; inline-verified purchase |
-| `202` | Paid checkout created; payment pending/awaiting capture; unconfigured gateway purchase |
+| `200` | Read/update success; auth handler successes; idempotent operations; read-only `/verify` for webhook-confirmed SUCCESS order; authenticated webhook handled/ignored |
+| `201` | Admin creates; user test attempt; free/full-discount purchase |
+| `202` | Paid checkout created PENDING; `/verify` awaiting signed webhook; unconfigured gateway purchase |
 | `400` | Bad request/domain rule failure (invalid medium, course window, coupon, order mismatch, malformed webhook JSON etc.) |
-| `401` | Missing/invalid/expired tokens; inactive user session (new login elsewhere/logout); webhook invalid signature; wrong admin login |
-| `402` | Payment failed or verification mismatch (order marked FAILED); also the profile error body quirk uses `code:402` with HTTP `404` |
+| `401` | Missing/invalid/expired tokens; inactive user session (new login elsewhere/logout); webhook invalid/missing/stale signature; wrong admin login |
+| `402` | Payment failed (webhook marked FAILED) or `/verify` reports FAILED/REFUNDED/CANCELLED order; also the profile error body quirk uses `code:402` with HTTP `404` |
 | `403` | User not enrolled/enrollment expired; admin missing permission; admin account inactive/non-admin; role check failure |
 | `404` | Resource/order/course/test/attempt not found, wrong owner; unsupported webhook provider; admin env account not configured |
 | `409` | Duplicate resource/active enrollment; editing a successful order's status/amounts; cannot verify REFUNDED/CANCELLED order |

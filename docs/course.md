@@ -269,12 +269,13 @@ All paths below are relative to `/api/v1/admin`.
               └─ returns accessToken (new users: POST /auth/signup/email → POST /auth/verify/email)
 4.  POST   /api/v1/payment/purchase                         [Bearer user]
               ├─ free / 100% coupon → 201, enrollment ACTIVE immediately (skip to step 7)
-              └─ paid → 202 with order + gatewayCheckout
-5.  POST   /api/v1/payment/verify                           [Bearer user]
-              └─ after gateway checkout: 200 enrolled / 202 pending / 402 failed
-6.  POST   /api/v1/payment/webhook/:provider                [gateway → server, no user token]
-    and/or GET /api/v1/payment/orders/:orderNumber/status   [Bearer user]
-              └─ webhook can finalize asynchronously; poll status until SUCCESS
+              └─ paid → 202 with order PENDING + gatewayCheckout (no enrollment yet)
+5.  Gateway → server signed webhook (required for paid activation):
+    POST /api/v1/payment/webhook/cashfree or /razorpay    [signature only]
+              └─ verifies signature/freshness + matching order/provider/references/amount/currency;
+                 finalizes SUCCESS + ACTIVE enrollment, or marks FAILED (idempotent)
+6.  POST /api/v1/payment/verify or GET /api/v1/payment/orders/:orderNumber/status [Bearer user]
+              └─ read-only status check: 200 enrolled / 202 awaiting webhook / 402 failed
 7.  GET    /api/v1/course/my-enrollments                    [Bearer user]
               └─ returns enrollmentId, courseId, slug, progress, validity
 8.  GET    /api/v1/course/my-enrollments/:courseOrEnrollmentId   [Bearer user]
@@ -301,7 +302,7 @@ All paths below are relative to `/api/v1/admin`.
 sequenceDiagram
     participant U as User App
     participant API as Backend API
-    participant Pay as Payment APIs
+    participant GW as Cashfree / Razorpay
 
     U->>API: GET /api/v1/course/courses (optional Bearer)
     API-->>U: published courses + pagination
@@ -309,16 +310,19 @@ sequenceDiagram
     API-->>U: details, subjects, pricing, coupons
     U->>API: POST /api/v1/auth/login/email
     API-->>U: user accessToken
-    U->>Pay: POST /api/v1/payment/purchase (Bearer)
+    U->>API: POST /api/v1/payment/purchase (Bearer)
     alt Free or 100% coupon
-        Pay-->>U: 201 order SUCCESS + enrollment ACTIVE
+        API-->>U: 201 order SUCCESS + enrollment ACTIVE
     else Paid
-        Pay-->>U: 202 order PENDING + gatewayCheckout
-        U->>Pay: complete checkout, then POST /api/v1/payment/verify (Bearer)
-        Pay-->>U: 200 enrolled / 202 pending / 402 failed
-        Note over Pay: Gateway webhook may also finalize order in parallel
-        U->>Pay: GET /api/v1/payment/orders/:orderNumber/status (if pending)
-        Pay-->>U: order + receipt + enrollment
+        API->>GW: create provider order
+        GW-->>API: providerOrderId + checkout payload
+        API-->>U: 202 order PENDING + gatewayCheckout (no enrollment)
+        U->>GW: complete checkout (redirect success does not activate)
+        GW->>API: POST /api/v1/payment/webhook/:provider (signed)
+        API-->>GW: 200 handled true/false
+        Note over API: Verified webhook finalizes order + ACTIVE enrollment
+        U->>API: POST /api/v1/payment/verify or GET orders/:orderNumber/status (Bearer)
+        API-->>U: 200 enrolled / 202 awaiting webhook / 402 failed
     end
     U->>API: GET /api/v1/course/my-enrollments
     API-->>U: enrollmentId + course summary
@@ -371,14 +375,12 @@ sequenceDiagram
    - `medium` must match one of the course's `mediums`.
    - Server computes base price, course discount, coupon discount and final amount; client `expectedTotalAmount` is validated and stored as reference only.
    - Free course or 100% discounted total → `201` and enrollment is activated immediately (`provider: "free_checkout"`).
-   - Paid course → `202` with `data.gatewayCheckout` (Cashfree or Razorpay payload) and `data.order` in `PENDING`.
-   - Detailed request/response and provider rules: [payment.md](./payment.md).
+   - Paid course → `202` with `data.gatewayCheckout` (Cashfree or Razorpay payload), `data.order` in `PENDING`, `data.enrollment: null`. Complete checkout on the gateway; client redirect success does not activate enrollment.
+   - Detailed request/response and provider/webhook rules: [payment.md](./payment.md).
 
-5. **Verify payment** — `POST /api/v1/payment/verify` (Bearer user)
+5. **Webhook confirms paid payment** — gateway sends a signed server-to-server `POST /api/v1/payment/webhook/cashfree` or `POST /api/v1/payment/webhook/razorpay`. The backend verifies signature (and Cashfree timestamp freshness), matching order/provider/references/amount/currency, then atomically finalizes `SUCCESS` + `ACTIVE` enrollment (idempotent); failure webhooks mark the order `FAILED`. Configure the public HTTPS webhook URL in the provider dashboard; `localhost` cannot receive provider webhooks.
 
-   After completing checkout with the gateway, send `{ "orderNumber", "providerOrderId", "providerPaymentId", "providerSignature" }`. `200` means verified and enrollment active; `202` means pending verification; `402` means failed.
-
-6. **Wait for webhook/status if pending** — provider webhooks go to `POST /api/v1/payment/webhook/cashfree` or `POST /api/v1/payment/webhook/razorpay`. The authenticated user can poll `GET /api/v1/payment/orders/:orderNumber/status` until `data.order.status === "SUCCESS"` and `data.enrollment` is present.
+6. **Check read-only payment status** — `POST /api/v1/payment/verify` with `{ "orderNumber", "providerOrderId"? }` never calls the gateway or activates enrollment; it reports local webhook-confirmed state: `200` SUCCESS + receipt + enrollment, `202` awaiting signed webhook, `402` FAILED. The authenticated user can also poll `GET /api/v1/payment/orders/:orderNumber/status` until `data.order.status === "SUCCESS"` and `data.enrollment` is present.
 
 7. **List my enrolled courses** — `GET /api/v1/course/my-enrollments` (Bearer user)
 

@@ -16,12 +16,6 @@ const paymentMethodSchema = t.Union([
   t.Literal("wallet"),
 ]);
 
-const paymentVerificationSchema = t.Object({
-  providerOrderId: t.Optional(t.String({ maxLength: 128 })),
-  providerPaymentId: t.Optional(t.String({ maxLength: 128 })),
-  providerSignature: t.Optional(t.String({ maxLength: 255 })),
-});
-
 export const purchaseCourseBodySchema = t.Object({
   courseId: uuidString(),
   paymentMethod: paymentMethodSchema,
@@ -30,9 +24,11 @@ export const purchaseCourseBodySchema = t.Object({
   expectedTotalAmount: t.Optional(
     t.Number({ minimum: 0, maximum: 21_474_836.47 })
   ),
-  paymentVerification: t.Optional(paymentVerificationSchema),
 });
 
+/// `providerPaymentId` and `providerSignature` are kept for backward-compatible
+/// request validation only; paid activation is webhook-only and these fields
+/// are ignored by the read-only status check.
 export const verifyCoursePaymentBodySchema = t.Object({
   orderNumber: t.String({ minLength: 1, maxLength: 64 }),
   providerOrderId: t.Optional(t.String({ maxLength: 128 })),

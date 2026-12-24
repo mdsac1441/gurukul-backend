@@ -6,6 +6,7 @@ const CASHFREE_PROD_API_BASE = "https://api.cashfree.com/pg";
 const CASHFREE_SANDBOX_API_BASE = "https://sandbox.cashfree.com/pg";
 const DEFAULT_CASHFREE_API_VERSION = "2023-08-01";
 const RAZORPAY_DEFAULT_API_BASE = "https://api.razorpay.com/v1";
+const DEFAULT_CASHFREE_WEBHOOK_TOLERANCE_SECONDS = 300;
 const MAX_REASON_LENGTH = 500;
 const MAX_CASHFREE_TAGS = 10;
 const MAX_RAZORPAY_TAGS = 15;
@@ -252,6 +253,28 @@ const FAILED_STATUSES = new Set([
   "CANCELLED",
   "VOID",
 ]);
+
+/// Cashfree sends `x-webhook-timestamp` as Unix milliseconds (some SDK/sample
+/// versions use Unix seconds). Normalize both; reject anything unparseable.
+const parseCashfreeWebhookTimestampMs = (value: string): number | null => {
+  const normalized = value.trim();
+  if (!/^\d{10,16}$/.test(normalized)) return null;
+  const numeric = Number(normalized);
+  if (!Number.isSafeInteger(numeric) || numeric <= 0) return null;
+  return normalized.length <= 10 ? numeric * 1000 : numeric;
+};
+
+const resolveCashfreeWebhookToleranceMs = (): number => {
+  const raw = (process.env.CASHFREE_WEBHOOK_TOLERANCE_SECONDS ?? "").trim();
+  if (!raw) {
+    return DEFAULT_CASHFREE_WEBHOOK_TOLERANCE_SECONDS * 1000;
+  }
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return DEFAULT_CASHFREE_WEBHOOK_TOLERANCE_SECONDS * 1000;
+  }
+  return Math.floor(seconds * 1000);
+};
 
 const WEBHOOK_SUCCESS_EVENTS = new Set([
   "PAYMENT_SUCCESS_WEBHOOK",
@@ -789,7 +812,18 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
     const expected = createHmac("sha256", this.webhookSecret)
       .update(`${normalizedTimestamp}${rawBody}`)
       .digest("base64");
-    return timingSafeCompare(expected, normalizedSignature);
+    if (!timingSafeCompare(expected, normalizedSignature)) {
+      return false;
+    }
+
+    /// Replay protection: reject stale/far-future signed timestamps.
+    const timestampMs = parseCashfreeWebhookTimestampMs(normalizedTimestamp);
+    if (timestampMs === null) {
+      return false;
+    }
+    return (
+      Math.abs(Date.now() - timestampMs) <= resolveCashfreeWebhookToleranceMs()
+    );
   }
 
   parseWebhook(root: Record<string, unknown>): PaymentWebhookEvent {
@@ -799,8 +833,20 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
     const orderData = asRecord(data.order);
     const payment = asRecord(data.payment);
 
-    const providerOrderId =
-      idToString(orderData.order_id) ?? idToString(payment.order_id) ?? "";
+    const orderDataOrderId = idToString(orderData.order_id);
+    const paymentOrderId = idToString(payment.order_id);
+    if (
+      orderDataOrderId &&
+      paymentOrderId &&
+      orderDataOrderId !== paymentOrderId
+    ) {
+      return {
+        kind: "IGNORED",
+        reason: "Payment order mismatch",
+        payload: root,
+      };
+    }
+    const providerOrderId = orderDataOrderId ?? paymentOrderId ?? "";
     if (!providerOrderId) {
       return {
         kind: "IGNORED",
@@ -1478,8 +1524,16 @@ export class RazorpayPaymentGateway implements IPaymentGatewayProvider {
     const paymentEntity = asRecord(asRecord(payload.payment).entity);
     const orderEntity = asRecord(asRecord(payload.order).entity);
 
-    const providerOrderId =
-      idToString(paymentEntity.order_id) ?? idToString(orderEntity.id) ?? "";
+    const paymentOrderId = idToString(paymentEntity.order_id);
+    const orderEntityId = idToString(orderEntity.id);
+    if (paymentOrderId && orderEntityId && paymentOrderId !== orderEntityId) {
+      return {
+        kind: "IGNORED",
+        reason: "Payment order mismatch",
+        payload: root,
+      };
+    }
+    const providerOrderId = paymentOrderId ?? orderEntityId ?? "";
     if (!providerOrderId) {
       return {
         kind: "IGNORED",

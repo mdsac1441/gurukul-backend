@@ -1,5 +1,5 @@
 import { Elysia } from "elysia";
-import { loadConfig } from "../../../libs";
+import { loadConfig, logger } from "../../../libs";
 import { authMiddleware } from "../../../middlewares/authMiddleware";
 import {
   AppHttpError,
@@ -86,7 +86,6 @@ const protectedPaymentRoutes = new Elysia()
         medium: payload.medium,
         couponCode: payload.couponCode,
         expectedTotalAmount: payload.expectedTotalAmount,
-        paymentVerification: payload.paymentVerification,
       });
       set.status = result.statusCode;
       return {
@@ -102,7 +101,7 @@ const protectedPaymentRoutes = new Elysia()
         tags: [tag],
         summary: "Purchase a course",
         description:
-          "Creates a payment order for a course using server-side pricing. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details or verification state.",
+          "Creates a payment order for a course using server-side pricing. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details and activate enrollment only after a signed gateway webhook is verified.",
       },
     }
   )
@@ -113,8 +112,6 @@ const protectedPaymentRoutes = new Elysia()
       const result = await verifyCoursePaymentService(user, {
         orderNumber: payload.orderNumber,
         providerOrderId: payload.providerOrderId,
-        providerPaymentId: payload.providerPaymentId,
-        providerSignature: payload.providerSignature,
       });
       set.status = result.statusCode;
       return {
@@ -128,9 +125,9 @@ const protectedPaymentRoutes = new Elysia()
       body: "payment.verify.body",
       detail: {
         tags: [tag],
-        summary: "Verify a course payment",
+        summary: "Check a course payment status",
         description:
-          "Verifies the gateway payment (Cashfree or Razorpay, based on the order provider) using server-side order and payment checks, then activates course enrollment once ownership, amount and currency are confirmed.",
+          "Reports the webhook-confirmed state of the authenticated user's payment order. Paid enrollment activation happens only through signed Cashfree/Razorpay webhooks, so this endpoint is read-only and never calls the gateway.",
       },
     }
   )
@@ -203,6 +200,13 @@ const xPaymentHandlers = new Elysia({
         signature,
         timestamp
       );
+      logger.info("Payment webhook processed", {
+        provider: providerName,
+        handled: data.handled,
+        status: "status" in data ? data.status : undefined,
+        orderNumber: "orderNumber" in data ? data.orderNumber : undefined,
+        reason: "reason" in data ? data.reason : undefined,
+      });
       set.status = 200;
       return {
         success: true,
@@ -217,7 +221,7 @@ const xPaymentHandlers = new Elysia({
         tags: [tag],
         summary: "Payment gateway webhook",
         description:
-          "Receives provider webhooks at /payment/webhook/cashfree and /payment/webhook/razorpay. The raw request body is verified against x-webhook-signature + x-webhook-timestamp (Cashfree) or x-razorpay-signature (Razorpay) before processing.",
+          "Receives signed provider webhooks at /payment/webhook/cashfree and /payment/webhook/razorpay. The raw request body is verified against x-webhook-signature + x-webhook-timestamp (Cashfree, including replay freshness) or x-razorpay-signature (Razorpay) before idempotently finalizing or failing the matching course purchase order.",
       },
     }
   )
