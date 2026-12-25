@@ -4,12 +4,12 @@ import { verifyResetEmail } from './reset'
 
 
 
-const xLogin = new Elysia(
+const xVerify = new Elysia(
     {
         prefix: '/verify',
     }
 )
-.use(verifyEmail)
-.use(verifyResetEmail)
+    .use(verifyEmail)
+    .use(verifyResetEmail)
 
-export default xLogin
+export default xVerify

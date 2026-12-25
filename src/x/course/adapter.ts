@@ -1,9 +1,9 @@
 import Elysia from 'elysia';
 import { loadConfig } from '../../libs';
-import xTransactionHandlers from './handlers';
+import xCourseHandlers from './handlers';
 
-const config = await loadConfig('transaction');
+const config = await loadConfig('course');
 
 export default config.service.enabled
-  ? new Elysia()  
-  : xTransactionHandlers;
+  ? new Elysia()
+  : xCourseHandlers;

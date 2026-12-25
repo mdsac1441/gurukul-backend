@@ -18,8 +18,8 @@ export async function sendEmail(
                 EMAIL_TYPE:  templateName,
                 NICK_NAME: specificVariables.NICK_NAME,
                 CREATED_AT: specificVariables.CREATED_AT,
-                LAST_LOGIN: specificVariables.LAST_LOGIN
-
+                LAST_LOGIN: specificVariables.LAST_LOGIN,
+                OTP_EXPIRY: specificVariables.OTP_EXPIRY,
             }
         );
         processedTemplate = result.processedTemplate;

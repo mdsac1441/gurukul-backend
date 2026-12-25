@@ -24,12 +24,13 @@ export const refreshToken = new Elysia()
     })
 
 
-export const generateRefreshToken = async (data: any) => {
+export const generateRefreshToken = async (data: any, sessionId?: string) => {
     const { privateKey } = loadAndConvertKeyPair('Refresh')
     const payload = {
         sub: data,
         iss: issuerKey,
-        jti: randomUUIDv7()
+        jti: randomUUIDv7(),
+        ...(sessionId ? { sid: sessionId } : {}),
     }
     return new SignJWT(payload)
         .setProtectedHeader({ alg: 'EdDSA' })

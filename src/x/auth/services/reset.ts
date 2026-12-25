@@ -1,43 +1,36 @@
 import { eq } from "drizzle-orm";
 import { auths, DBClient, users } from "../../../databases/postgres/schema";
-import { generateResetToken } from "../../../middlewares/helpers";
-import { emailQueueWithRedis } from "../../../databases/redis";
+import { sendEmailOTP } from "../helpers";
 
 
 
 export const resetService = async (email: string) => {
+    const normalizedEmail = email.trim().toLowerCase();
+
     const [data] = await DBClient
         .select()
         .from(auths)
-        .where(eq(auths.email, email))
         .leftJoin(users, eq(users.authId, auths.id))
+        .where(eq(auths.email, normalizedEmail))
         .limit(1)
 
-    if (!data.users) {
-        throw new Error("No User found");
-    }
-    const resetToken = await generateResetToken({
-        auth: {
-            id: data.auths.id
-        },
-    })
+    const responseMessage = "If an account exists with this email, a password reset OTP has been sent.";
 
-
-    try {
-        await emailQueueWithRedis.add({
-            emailData: {
-                TO: data.auths.email,
-                NICK_NAME: data.users.nickName,
-                LAST_LOGIN: data.auths.lastLoginAt,
-                TOKEN: resetToken,
-            },
-            emailType: "PasswordReset",
-        });
-
+    if (!data || !data.users) {
         return {
-            message: "Email with reset instructions sent successfully",
+            message: responseMessage,
         };
-    } catch (error) {
-        throw error
     }
+
+    await sendEmailOTP({
+        authId: data.auths.id,
+        email: data.auths.email,
+        purpose: "PASSWORD_RESET",
+        nickName: data.users.nickName,
+        createdAt: data.users.createdAt,
+    });
+
+    return {
+        message: responseMessage,
+    };
 }

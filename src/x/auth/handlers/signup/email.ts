@@ -14,11 +14,9 @@ export const withEmail = new Elysia()
         code: 200,
         msg: data.message,
         data: {
-          cookies: {
-            ...data.cookies,
-            accessToken: await data.cookies?.accessToken,
-            refreshToken: await data.cookies?.refreshToken
-          }
+          otpRequired: data.otpRequired,
+          email: data.email,
+          expiresIn: data.expiresIn,
         }
       }
     } catch (error) {

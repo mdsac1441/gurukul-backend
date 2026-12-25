@@ -11,6 +11,14 @@ const resendSchemaRequest = t.Union([
         }),
     }),
 
+    /// Login OTP
+    t.Object({
+        type: t.Literal("Login"),
+        email: t.String({
+            format: "email",
+        }),
+    }),
+
     /// Password reset OTP
     t.Object({
         type: t.Literal("PasswordReset"),

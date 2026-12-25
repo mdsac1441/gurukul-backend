@@ -4,7 +4,10 @@ import postgres from 'postgres';
 
 export * from './common';
 export * from './user';
-export * from './auth'
+export * from './auth';
+export * from './course';
+export * from './payment';
+export * from './test';
 
 
 const DATABASE_URL = process.env.DATABASE_URL!

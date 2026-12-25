@@ -1,7 +1,6 @@
-
 import { eq } from "drizzle-orm";
 import { auths, DBClient, users } from "../../../databases/postgres/schema";
-import { emailQueueWithRedis } from "../../../databases/redis";
+import { sendEmailOTP } from "../helpers";
 import type { ResendEmail } from "../types/resend";
 
 
@@ -13,69 +12,86 @@ export const resendService = async (body: ResendEmail) => {
                 .select()
                 .from(auths)
                 .leftJoin(users, eq(users.authId, auths.id))
-                .where(eq(auths.email, body.email))
+                .where(eq(auths.email, body.email.trim().toLowerCase()))
                 .limit(1);
 
             if (!data || !data.users) {
                 throw new Error("No User found");
             }
 
-            // Check whether email is already verified.
-            // Generate and persist a new EMAIL_VERIFICATION OTP here.
-            // Invalidate the previous OTP of the same purpose.
+            if (data.auths.isEmailVerified) {
+                return {
+                    message: "Email is already verified",
+                };
+            }
 
-            // const otp = await generateAndStoreOtp(
-            //     data.auths.id,
-            //     "EMAIL_VERIFICATION"
-            // );
-
-            // await emailQueueWithRedis.add({
-            //     emailData: {
-            //         TO: data.auths.email,
-            //         NICK_NAME: data.users.nickName,
-            //         TOKEN: otp,
-            //     },
-            //     emailType: "EmailVerification",
-            // });
+            const otp = await sendEmailOTP({
+                authId: data.auths.id,
+                email: data.auths.email,
+                purpose: "EMAIL_VERIFICATION",
+                nickName: data.users.nickName,
+                createdAt: data.users.createdAt,
+            });
 
             return {
-                message: "Verification email sent successfully",
+                message: "Verification OTP sent successfully",
+                expiresIn: otp.expiresIn,
             };
         }
 
-        case "PasswordReset": {
+        case "Login": {
             const [data] = await DBClient
                 .select()
                 .from(auths)
                 .leftJoin(users, eq(users.authId, auths.id))
-                .where(eq(auths.email, body.email))
+                .where(eq(auths.email, body.email.trim().toLowerCase()))
+                .limit(1);
+
+            if (!data || !data.users) {
+                throw new Error("No User found");
+            }
+
+            const otp = await sendEmailOTP({
+                authId: data.auths.id,
+                email: data.auths.email,
+                purpose: "LOGIN",
+                nickName: data.users.nickName,
+                createdAt: data.users.createdAt,
+            });
+
+            return {
+                message: "Login OTP sent successfully",
+                expiresIn: otp.expiresIn,
+            };
+        }
+
+        case "PasswordReset": {
+            const responseMessage = "If the account exists, a password reset OTP will be sent";
+
+            const [data] = await DBClient
+                .select()
+                .from(auths)
+                .leftJoin(users, eq(users.authId, auths.id))
+                .where(eq(auths.email, body.email.trim().toLowerCase()))
                 .limit(1);
 
             if (!data || !data.users) {
                 return {
-                    message: "If the account exists, reset instructions will be sent",
+                    message: responseMessage,
                 };
             }
 
-            // Generate and persist PASSWORD_RESET OTP here.
-            // Invalidate previous PASSWORD_RESET OTP.
-
-            // const otp = await generateAndStoreOtp(
-            //     data.auths.id,
-            //     "PASSWORD_RESET"
-            // );
-
-            // await emailQueueWithRedis.add({
-            //     emailData: {
-            //         TO: data.auths.email,
-            //         NICK_NAME: data.users.nickName,
-            //         TOKEN: otp,
-            //     },
-            //     emailType: "PasswordReset",
-            // });
+            const otp = await sendEmailOTP({
+                authId: data.auths.id,
+                email: data.auths.email,
+                purpose: "PASSWORD_RESET",
+                nickName: data.users.nickName,
+                createdAt: data.users.createdAt,
+            });
 
             return {
-                message: "If the account exists, reset instructions will be sent",
+                message: responseMessage,
+                expiresIn: otp.expiresIn,
             };
         }
 

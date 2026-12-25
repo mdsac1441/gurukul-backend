@@ -25,12 +25,13 @@ export const accessToken = new Elysia()
     })
 
 
-export const generateAccessToken = async (data: any) => {
+export const generateAccessToken = async (data: any, sessionId?: string) => {
     const { privateKey } = loadAndConvertKeyPair()
     const payload = {
         sub: data,
         iss: issuerKey,
-        jti: randomUUIDv7()
+        jti: randomUUIDv7(),
+        ...(sessionId ? { sid: sessionId } : {}),
     }
     return new SignJWT(payload)
         .setProtectedHeader({ alg: 'EdDSA' })

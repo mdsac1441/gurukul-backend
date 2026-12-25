@@ -7,17 +7,19 @@ const signupWithEmailSchemaRequest = t.Object({
     }),
     password: t.String(),
     consent: t.Boolean(),
-    referralCode: t.Optional(t.String()),
+    referralCode: t.Optional(
+        t.String({
+            maxLength: 11,
+            description:
+                "Referral code of the user who invited this user (case-insensitive).",
+        })
+    ),
 })
 
 const signupWithEmailSchemaResponse = t.Object({
-    cookies: t.Optional(
-        t.Object({
-            accessToken: t.Optional(t.String()),
-            refreshToken: t.Optional(t.String()),
-            csrfToken: t.Optional(t.String()),
-            sessionId: t.Optional(t.String()),
-        })),
+    otpRequired: t.Boolean(),
+    email: t.String(),
+    expiresIn: t.Optional(t.Number()),
 })
 
 export type SignupWithEmail = typeof signupWithEmailSchemaRequest.static

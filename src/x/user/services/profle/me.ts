@@ -7,6 +7,7 @@ export const profileMeService = async (id: string) => {
     const [user] = await DBClient.select({
         id: users.id,
         nickName: users.nickName,
+        referralCode: users.referralCode,
         status: users.status,
         createdAt: users.createdAt,
         auth: {

@@ -9,4 +9,5 @@ export * from "./loadEncryptionKeyPair";
 export * from "./pemToKeyObject";
 export * from "./loadAndConvertKeyPair";
 export * from "./validatePassword";
-export * from './parseTimeString'
+export * from "./parseTimeString";
+export * from "./timingSafeCompare";

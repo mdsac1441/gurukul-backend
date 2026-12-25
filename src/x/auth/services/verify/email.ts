@@ -1,36 +1,63 @@
 import { returnAuthTokens } from "../../helpers/returnAuthTokens";
-import { auths, DBClient, oneTimeToken, TokenType } from "../../../../databases/postgres/schema";
-import { eq, gt, and } from "drizzle-orm";
+import { auths, DBClient } from "../../../../databases/postgres/schema";
+import { eq } from "drizzle-orm";
+import { invalidateOTP, verifyOTP, hasMatchingOTP } from "../../../../libs/otp";
 
 
 
-export const verifyWithEmailService = async (tokenPayload: any, tokenType: TokenType) => {
-    const { jti, sub } = tokenPayload;
+export const verifyWithEmailService = async ({
+    email,
+    otp,
+    ip,
+}: {
+    email: string;
+    otp: string;
+    ip?: string;
+}) => {
+    const normalizedEmail = email.trim().toLowerCase();
 
-    const [dbToken] = await DBClient.select().from(oneTimeToken).where(
-        and(
-            eq(oneTimeToken.tokenId, jti),
-            eq(oneTimeToken.tokenType, TokenType.VERIFICATION),
-            gt(oneTimeToken.expiresAt, new Date())
-        ))
-
-    if (!dbToken) {
-        throw new Error("Invalid or expired token")
-    }
-
-    await DBClient.delete(oneTimeToken).where(eq(oneTimeToken.id, dbToken.id));
-
-    const [auth] = await DBClient.update(auths)
-        .set({ isEmailVerified: true, emailVerifiedAt: new Date() })
-        .where(eq(auths.id, sub.auth.id))
-        .returning()
+    const [auth] = await DBClient
+        .select()
+        .from(auths)
+        .where(eq(auths.email, normalizedEmail))
+        .limit(1);
 
     if (!auth) {
+        throw new Error("Invalid or expired OTP");
+    }
+
+    /// A login OTP proves the same thing as a verification OTP (control of
+    /// the email), and users often request a login OTP on an unverified
+    /// account. Accept either purpose here instead of returning a confusing
+    /// "invalid OTP" error for a code that is actually valid.
+    const purpose = (await hasMatchingOTP(auth.id, otp, "EMAIL_VERIFICATION"))
+        ? "EMAIL_VERIFICATION"
+        : (await hasMatchingOTP(auth.id, otp, "LOGIN"))
+            ? "LOGIN"
+            : "EMAIL_VERIFICATION";
+
+    const isValid = await verifyOTP(auth.id, otp, purpose, "EMAIL", ip);
+    if (!isValid) {
+        throw new Error("Invalid or expired OTP");
+    }
+
+    const [updatedAuth] = await DBClient.update(auths)
+        .set({
+            isEmailVerified: true,
+            emailVerifiedAt: auth.emailVerifiedAt ?? new Date(),
+            lastLoginAt: new Date(),
+        })
+        .where(eq(auths.id, auth.id))
+        .returning()
+
+    if (!updatedAuth) {
         throw new Error("User not found or email verification failed");
     }
-    return returnAuthTokens({
-        auth: auth,
-        message: "Email verified successfully"
-    });
 
+    await invalidateOTP(auth.id, "LOGIN").catch(() => undefined);
+
+    return returnAuthTokens({
+        auth: updatedAuth,
+        message: "Email verified and logged in successfully",
+    });
 }

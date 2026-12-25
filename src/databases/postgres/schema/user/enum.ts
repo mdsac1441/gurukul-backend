@@ -11,3 +11,9 @@ export const userStatusEnum = pgEnum("user_status", [
   'CLOSED',
   'UNDER_REVIEW'
 ])
+
+export const adminRoleEnum = pgEnum("admin_role", [
+  'USER',
+  'ADMIN',
+  'SUPER_ADMIN'
+])

@@ -1,14 +1,13 @@
-
 import { Elysia } from 'elysia'
 import cors from '@elysiajs/cors'
 import swagger from '@elysiajs/swagger'
-import initTransaction from './initTransaction'
+import initPayment from './initTransaction'
 import { loadConfig } from '../../libs';
 
-const config = await loadConfig('transaction');
+const config = await loadConfig('payment');
 
-const PORT = config.service.port 
-const HOST = config.service.host 
+const PORT = config.service.port
+const HOST = config.service.host
 
 const app = new Elysia()
   .use(cors())
@@ -17,14 +16,14 @@ const app = new Elysia()
       path: '/swagger',
       documentation: {
         info: {
-          title: "MetaflowX Transaction Service of AizuEx API",
+          title: "MetaflowX Payment Service of Gurukulcc API",
           version: "1.0.0",
-          description: "MetaflowX Transaction Service of AizuEx API Documentation"
+          description: "MetaflowX Payment Service of Gurukulcc API Documentation"
         },
         servers: [
           {
-            url: `${HOST === "localhost" ? "http://localhost:${PORT}" : `https://${HOST}`}`,
-            description: " Transaction Server Running",
+            url: `${HOST === "localhost" ? `http://localhost:${PORT}` : `https://${HOST}`}`,
+            description: "Payment Server Running",
           },
         ],
       }
@@ -33,11 +32,11 @@ const app = new Elysia()
   ))
   .get("/health", ({ set }) => {
     set.status = 200
-    return { success: true, message: "MetaflowX Transaction Service of AizuEx API Server is Healthy" }
+    return { success: true, message: "MetaflowX Payment Service of Gurukulcc API Server is Healthy" }
   }, {
     tags: ["Health"],
   })
-  .use(initTransaction)
+  .use(initPayment)
   .listen(PORT)
 
-console.log(`🦊 MetaflowX Transaction Service of AizuEx API running at ${app.server?.hostname}:${app.server?.port}`)
+console.log(`🦊 MetaflowX Payment Service of Gurukulcc API running at ${app.server?.hostname}:${app.server?.port}`)

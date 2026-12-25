@@ -1,7 +1,7 @@
 import { boolean, index, integer, pgEnum, pgTable, serial, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import timestamps from "../common";
 import { auths } from "../auth/auths";
-import { userStatusEnum } from ".";
+import { adminRoleEnum, userStatusEnum } from ".";
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
@@ -11,6 +11,7 @@ export const users = pgTable('users', {
   avatar: varchar("avatar", { length: 255 }).default(""),/// Profile picture URL
   bio: varchar("bio", { length: 255 }).default(""),
   status: userStatusEnum().default('ACTIVE'),
+  adminRole: adminRoleEnum("admin_role").default('USER').notNull(),
 
   /// Account management
   statusUpdatedAt: timestamp("status_updated_at"),
@@ -29,6 +30,7 @@ export const users = pgTable('users', {
 
   /// Business logic indexes
   index("users_status_idx").on(t.status),
+  index("users_admin_role_idx").on(t.adminRole),
 
   /// Unique constraints
   uniqueIndex("users_auth_id_unique").on(t.authId),

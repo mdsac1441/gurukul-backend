@@ -1,124 +1,223 @@
 <!doctype html>
-<html lang="en-US">
-  <head>
-    <meta content="text/html; charset=utf-8" http-equiv="Content-Type" />
-    <title>%SUBJECT%</title>
-    <style type="text/css">
-      /* Fonts */
-      @import url('https://fonts.googleapis.com/css?family=Rubik:300,400,500,700|Open+Sans:300,400,600,700');
+<html lang="en">
 
-      /* Dark theme config */
-      :root {
-        --background: #181A20;
-        --card-bg: #1F2229;
-        --border: #2C2F36;
-        --text: #ffffff;
-        --muted: #aaaaaa;
-        --accent: #4A90E2;
-      }
+<head>
+  <meta content="text/html; charset=utf-8" http-equiv="Content-Type" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="x-apple-disable-message-reformatting" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="supported-color-schemes" content="dark light" />
 
-      body {
-        margin: 0;
-        padding: 0;
-        background-color: var(--background);
-        font-family: 'Open Sans', sans-serif;
-        color: var(--text);
-      }
+  <title>%SUBJECT%</title>
 
-      a {
-        color: var(--accent);
-        text-decoration: none;
-      }
-      a:hover {
-        text-decoration: underline !important;
-      }
+  <style type="text/css">
+    /* Client resets */
+    body,
+    table,
+    td,
+    a {
+      -webkit-text-size-adjust: 100%;
+      -ms-text-size-adjust: 100%;
+    }
 
-      .card {
-        max-width: 670px;
-        background: var(--card-bg);
-        border-radius: 10px;
-        border: 1px solid var(--border);
-      }
+    table,
+    td {
+      mso-table-lspace: 0pt;
+      mso-table-rspace: 0pt;
+    }
 
-      h1 {
-        color: var(--text);
-        font-weight: 500;
-        margin: 0;
-        font-size: 28px;
-        font-family: 'Rubik', sans-serif;
-      }
+    img {
+      -ms-interpolation-mode: bicubic;
+      border: 0;
+      height: auto;
+      line-height: 100%;
+      outline: none;
+      text-decoration: none;
+    }
 
-      .divider {
-        display: inline-block;
-        vertical-align: middle;
-        margin: 25px 0;
-        border-bottom: 1px solid var(--border);
-        width: 100px;
+    body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      background-color: #101218;
+      font-family: 'Open Sans', 'Segoe UI', Arial, sans-serif;
+      color: #e6e9f0;
+    }
+
+    a {
+      text-decoration: none;
+    }
+
+    @media only screen and (max-width: 620px) {
+      .email-container {
+        width: 100% !important;
+        max-width: 100% !important;
       }
 
-      .footer {
-        font-size: 14px;
-        color: var(--muted);
-        line-height: 18px;
+      .email-padding {
+        padding-left: 22px !important;
+        padding-right: 22px !important;
       }
-    </style>
-  </head>
-  <body style="margin:0; background-color: var(--background);">
-    <!--100% body table-->
-    <table cellspacing="0" border="0" cellpadding="0" width="100%" bgcolor="#181A20" style="font-family: 'Open Sans', sans-serif;">
-      <tr>
-        <td>
-          <table style="max-width:670px; margin:0 auto;" width="100%" border="0" align="center" cellpadding="0" cellspacing="0">
-            <tr>
-              <td style="height:60px;">&nbsp;</td>
-            </tr>
-            <!-- Header / Logo -->
-            <tr>
-              <td style="text-align:center;">
-                <a href="%SITE_URL%" title="logo" target="_blank">%HEADER%</a>
-              </td>
-            </tr>
-            <tr>
-              <td style="height:20px;">&nbsp;</td>
-            </tr>
-            <!-- Card -->
-            <tr>
-              <td>
-                <table width="95%" border="0" align="center" cellpadding="0" cellspacing="0" class="card">
-                  <tr>
-                    <td style="height:40px;">&nbsp;</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:0 35px;">
-                      <h1>%SUBJECT%</h1>
-                      <span class="divider"></span>
-                      <div style="font-size:15px; line-height:1.6; color:var(--text);">
-                        %MESSAGE%
-                      </div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="height:40px;">&nbsp;</td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-            <!-- Footer -->
-            <tr>
-              <td style="height:20px;">&nbsp;</td>
-            </tr>
-            <tr>
-              <td style="text-align:center;" class="footer">
-                <p>&copy; %YEAR% <strong>%FOOTER%</strong> — All rights reserved.</p>
-                <p>Visit us at <a href="%SITE_URL%" target="_blank">%SITE_URL%</a></p>
-              </td>
-            </tr>
-            <tr>
-              <td style="height:60px;">&nbsp;</td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
+
+      .email-title {
+        font-size: 24px !important;
+        line-height: 32px !important;
+      }
+    }
+  </style>
+</head>
+
+<body style="margin:0;padding:0;background-color:#101218;">
+
+  <!-- Hidden preheader -->
+  <div style="
+      display:none;
+      font-size:1px;
+      line-height:1px;
+      max-height:0;
+      max-width:0;
+      opacity:0;
+      overflow:hidden;
+      mso-hide:all;
+      color:#101218;
+    ">
+    %SUBJECT%
+  </div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#101218;">
+    <tr>
+      <td align="center" style="padding:32px 12px;">
+
+        <table role="presentation" class="email-container" width="620" cellpadding="0" cellspacing="0" border="0"
+          style="width:620px;max-width:620px;">
+
+          <!-- Logo -->
+          <tr>
+            <td align="center" style="padding:0 0 22px;">
+              <a href="%SITE_URL%" title="%SITE_NAME%" target="_blank" style="text-decoration:none;">
+                %HEADER%
+              </a>
+            </td>
+          </tr>
+
+          <!-- Main Card -->
+          <tr>
+            <td style="
+                background-color:#1a1d25;
+                border:1px solid #2c303b;
+                border-radius:16px;
+                overflow:hidden;
+              ">
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+                <!-- Top Accent -->
+                <tr>
+                  <td style="
+                      height:4px;
+                      background-color:#4A90E2;
+                      background-image:linear-gradient(
+                        90deg,
+                        #4A90E2 0%,
+                        #795ff8 100%
+                      );
+                      font-size:0;
+                      line-height:0;
+                    ">
+                    &nbsp;
+                  </td>
+                </tr>
+
+                <!-- Content -->
+                <tr>
+                  <td class="email-padding" style="padding:38px 42px 8px;">
+
+                    <h1 class="email-title" style="
+                          margin:0;
+                          font-family:'Rubik','Segoe UI',Arial,sans-serif;
+                          font-size:28px;
+                          line-height:36px;
+                          font-weight:600;
+                          color:#ffffff;
+                        ">
+                      %SUBJECT%
+                    </h1>
+
+                    <div style="
+                        width:52px;
+                        height:3px;
+                        background-color:#4A90E2;
+                        border-radius:2px;
+                        margin:18px 0 24px;
+                        font-size:0;
+                        line-height:0;
+                      ">
+                      &nbsp;
+                    </div>
+
+                    <div style="
+                        font-family:'Open Sans','Segoe UI',Arial,sans-serif;
+                        font-size:15px;
+                        line-height:24px;
+                        color:#e6e9f0;
+                      ">
+                      %MESSAGE%
+                    </div>
+
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="height:34px;font-size:0;line-height:0;">
+                    &nbsp;
+                  </td>
+                </tr>
+
+              </table>
+
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td align="center" style="
+                  padding:24px 20px 8px;
+                  font-family:'Open Sans','Segoe UI',Arial,sans-serif;
+                  font-size:12px;
+                  line-height:19px;
+                  color:#7d8598;
+                ">
+
+              <p style="margin:0 0 6px;">
+                &copy; %YEAR%
+                <strong style="color:#aab2c5;">
+                  %FOOTER%
+                </strong>.
+                All rights reserved.
+              </p>
+
+              <p style="margin:0;">
+                Need help? Visit
+                <a href="%SITE_URL%" target="_blank" style="color:#4A90E2;text-decoration:none;">
+                  %SITE_URL%
+                </a>
+              </p>
+
+            </td>
+          </tr>
+
+          <tr>
+            <td style="height:32px;font-size:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+
+        </table>
+
+      </td>
+    </tr>
+  </table>
+
+</body>
+
 </html>

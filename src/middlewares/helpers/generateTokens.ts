@@ -1,24 +1,20 @@
-import { redisWithLocalCacheSupport } from "../../databases/redis";
 import { generateAccessToken } from "./accessToken";
 import { generateCsrfToken } from "./csrfToken";
 import { generateRefreshToken } from "./refreshToken";
-import { generateAuthSessionKey, generateSessionId } from "./sessionIdAndKey";
+import { generateSessionId } from "./sessionIdAndKey";
+import { setActiveSession } from "./sessionStore";
 
 export const generateTokens = async (data: any) => {
-    const accessToken = generateAccessToken(data);
-    const refreshToken = generateRefreshToken(data);
     const csrfToken = generateCsrfToken();
     const sessionId = generateSessionId();
-    const userSessionKey = generateAuthSessionKey(sessionId)
 
-    const authData = {
-        data,
-        sessionId,
-        csrfToken,
-        refreshToken
+    /// Only the newest login session stays active per user.
+    if (data?.id) {
+        await setActiveSession(data.id, sessionId);
     }
 
-    //  await redisWithLocalCacheSupport.set(userSessionKey, JSON.stringify(authData), 60 * 60 * 24 * 11);
+    const accessToken = generateAccessToken(data, sessionId);
+    const refreshToken = generateRefreshToken(data, sessionId);
 
     return { accessToken, refreshToken, csrfToken, sessionId }
-}   
+}
