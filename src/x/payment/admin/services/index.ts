@@ -134,20 +134,29 @@ export const createPaymentOrderService = async (
 ) => {
   assertAdminPermission(admin, "payment:manage");
   const values = await buildPaymentOrderCreateValues(input);
+  const shouldFinalizeSuccess = values.status === "SUCCESS";
+
+  /// Insert as PENDING first so finalizeOrderSuccessAndEnrollTx runs the full
+  /// enrollment/coupon transaction instead of hitting its idempotent SUCCESS
+  /// shortcut on a freshly inserted order.
   const order = await runDb(
-    () => PaymentAdminRepository.createPaymentOrder(values),
+    () =>
+      PaymentAdminRepository.createPaymentOrder(
+        shouldFinalizeSuccess ? { ...values, status: "PENDING" } : values
+      ),
     "Payment order"
   );
 
-  if (order.status === "SUCCESS") {
+  if (shouldFinalizeSuccess) {
     const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
       orderId: order.id,
-      receiptNumber: order.receiptNumber ?? generateReceiptNumber(),
+      receiptNumber: values.receiptNumber ?? generateReceiptNumber(),
       provider: order.provider,
       providerOrderId: order.providerOrderId,
       providerPaymentId: order.providerPaymentId,
       providerSignature: order.providerSignature,
       gatewayResponse: order.gatewayResponse ?? undefined,
+      paidAt: values.paidAt ?? undefined,
     });
     return {
       order: formatPaymentOrder(finalized.order),
@@ -280,19 +289,36 @@ export const updatePaymentOrderService = async (
   }
 
   if (input.status === "SUCCESS" && existing.status !== "SUCCESS") {
+    if (existing.status === "REFUNDED" || existing.status === "CANCELLED") {
+      throw new AppHttpError(
+        409,
+        `A ${existing.status.toLowerCase()} payment order cannot be marked SUCCESS`
+      );
+    }
+
+    /// Apply the non-status patch fields before finalizing so metadata/amounts/
+    /// payment details supplied alongside status:"SUCCESS" are not dropped.
+    const preUpdated =
+      Object.keys(values).length > 0
+        ? await runDb(
+            () =>
+              PaymentAdminRepository.updatePaymentOrder(orderId, values),
+            "Payment order"
+          )
+        : existing;
+    if (!preUpdated) throw new AppHttpError(404, "Payment order not found");
+
     const receiptNumber =
-      input.receiptNumber ?? generateReceiptNumber();
+      preUpdated.receiptNumber ?? generateReceiptNumber();
     const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
       orderId: existing.id,
       receiptNumber,
-      provider:
-        optionalText(input.provider, "provider", 50, existing.provider) ||
-        existing.provider,
-      providerOrderId: input.providerOrderId ?? existing.providerOrderId,
-      providerPaymentId: input.providerPaymentId ?? existing.providerPaymentId,
-      providerSignature:
-        input.providerSignature ?? existing.providerSignature,
-      gatewayResponse: input.gatewayResponse ?? existing.gatewayResponse ?? undefined,
+      provider: preUpdated.provider || existing.provider || "manual",
+      providerOrderId: preUpdated.providerOrderId,
+      providerPaymentId: preUpdated.providerPaymentId,
+      providerSignature: preUpdated.providerSignature,
+      gatewayResponse: preUpdated.gatewayResponse ?? undefined,
+      paidAt: preUpdated.paidAt ?? undefined,
     });
     return {
       order: formatPaymentOrder(finalized.order),

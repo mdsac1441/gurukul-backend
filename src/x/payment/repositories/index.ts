@@ -6,7 +6,9 @@ import {
   courses,
   DBClient,
   paymentOrders,
+  users,
 } from "../../../databases/postgres/schema";
+import { logger } from "../../../libs/logger";
 import { AppHttpError } from "../../course/helpers";
 import type { SupportedPaymentMethod } from "../services/paymentGateway";
 
@@ -216,6 +218,7 @@ export default class PaymentRepository {
     providerPaymentId?: string | null;
     providerSignature?: string | null;
     gatewayResponse?: Record<string, unknown>;
+    paidAt?: Date | null;
   }) {
     return DBClient.transaction(async (tx) => {
       const [order] = await tx
@@ -250,13 +253,23 @@ export default class PaymentRepository {
         return { order, enrollment: existingEnrollment ?? null, alreadyProcessed: true };
       }
 
+      /// Serialize finalizations for the same user so concurrent paid orders
+      /// cannot race to create duplicate enrollment rows.
+      await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, order.userId))
+        .limit(1)
+        .for("update");
+
+      /// Paid purchases stay valid even if the course was unpublished/archived
+      /// after checkout started; only a deleted course blocks enrollment.
       const [course] = await tx
         .select()
         .from(courses)
         .where(
           and(
             eq(courses.id, order.courseId),
-            eq(courses.status, "PUBLISHED"),
             isNull(courses.deletedAt)
           )
         )
@@ -267,30 +280,32 @@ export default class PaymentRepository {
       }
 
       const now = new Date();
+
+      /// The unique index is on (userId, courseId), so include soft-deleted
+      /// rows and restore them instead of attempting a conflicting insert.
       const [existingEnrollment] = await tx
         .select()
         .from(courseEnrollments)
         .where(
           and(
             eq(courseEnrollments.userId, order.userId),
-            eq(courseEnrollments.courseId, order.courseId),
-            isNull(courseEnrollments.deletedAt)
+            eq(courseEnrollments.courseId, order.courseId)
           )
         )
         .limit(1);
 
-      if (
+      const activeEnrollment =
         existingEnrollment &&
+        !existingEnrollment.deletedAt &&
         existingEnrollment.status === "ACTIVE" &&
         existingEnrollment.validUntil > now
-      ) {
-        throw new AppHttpError(
-          409,
-          "User is already enrolled in this course"
-        );
-      }
+          ? existingEnrollment
+          : null;
 
-      /// Atomically consume coupon usage if couponId was applied
+      /// Consume coupon usage atomically when still available. For free/100%
+      /// coupon orders, fail closed if the coupon is no longer usable so its
+      /// usage limit cannot be bypassed. For paid orders, payment is already
+      /// captured; finalize at the paid amount rather than stranding it.
       if (order.couponId) {
         const [updatedCoupon] = await tx
           .update(coupons)
@@ -314,10 +329,16 @@ export default class PaymentRepository {
           .returning();
 
         if (!updatedCoupon) {
-          throw new AppHttpError(
-            400,
-            "Coupon usage limit exceeded or coupon became inactive"
-          );
+          if (order.finalAmountPaise === 0) {
+            throw new AppHttpError(
+              400,
+              "Coupon usage limit exceeded or coupon became inactive"
+            );
+          }
+          logger.warn("Coupon usage not incremented during payment finalization", {
+            orderNumber: order.orderNumber,
+            couponId: order.couponId,
+          });
         }
       }
 
@@ -332,11 +353,22 @@ export default class PaymentRepository {
           providerSignature: params.providerSignature ?? order.providerSignature,
           gatewayResponse: params.gatewayResponse ?? order.gatewayResponse,
           failureReason: null,
-          paidAt: now,
+          paidAt: params.paidAt ?? now,
           updatedAt: now,
         })
         .where(eq(paymentOrders.id, order.id))
         .returning();
+
+      /// A paid order can finalize even when the user already has an active
+      /// enrollment (e.g. two checkouts/orders paid concurrently). Keep the
+      /// existing enrollment instead of failing the webhook with 409.
+      if (activeEnrollment) {
+        return {
+          order: updatedOrder,
+          enrollment: activeEnrollment,
+          alreadyProcessed: false,
+        };
+      }
 
       const [{ lectureCount }] = await tx
         .select({ lectureCount: sql<number>`count(*)::int` })
@@ -374,6 +406,7 @@ export default class PaymentRepository {
             validFrom: now,
             validUntil: computedValidUntil,
             totalLecturesCount,
+            deletedAt: null,
             updatedAt: now,
           })
           .where(eq(courseEnrollments.id, existingEnrollment.id))
@@ -397,15 +430,15 @@ export default class PaymentRepository {
           })
           .returning();
         enrollment = inserted;
-
-        await tx
-          .update(courses)
-          .set({
-            enrolledCount: sql`${courses.enrolledCount} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(courses.id, course.id));
       }
+
+      await tx
+        .update(courses)
+        .set({
+          enrolledCount: sql`${courses.enrolledCount} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(courses.id, course.id));
 
       return {
         order: updatedOrder,

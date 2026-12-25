@@ -232,13 +232,13 @@ sequenceDiagram
 
 `finalizeOrderSuccessAndEnrollTx` runs in a single DB transaction:
 
-1. Locks the order (`FOR UPDATE`); if already `SUCCESS`, returns the existing order and enrollment (idempotent).
-2. Ensures the course is still `PUBLISHED` and not deleted (`404` if no longer available).
-3. Rejects if the user already has an `ACTIVE` enrollment whose `validUntil > now` (`409`).
-4. If a coupon was applied, atomically increments `coupons.usedCount` only while the coupon is still valid/active and under `maxUses` (`400` otherwise).
+1. Locks the order (`FOR UPDATE`) and the user row (serializes concurrent finalizations for the same user); if the order is already `SUCCESS`, returns the existing order and enrollment (idempotent).
+2. Requires the course to still exist and not be deleted (`404` if deleted). A course that was unpublished/archived after checkout does not block a paid enrollment.
+3. If the user already has an active non-expired enrollment (for example, two checkouts paid concurrently), keeps that enrollment and still finalizes the paid order with its receipt instead of failing with `409`.
+4. If a coupon was applied, increments `coupons.usedCount` only while the coupon is still valid/active and under `maxUses`. For a zero-amount/free order it fails closed if no longer usable; for an already-paid order it logs a warning and still finalizes at the paid amount.
 5. Marks order `SUCCESS`, stores receipt number, provider IDs, gateway response, clears `failureReason`, sets `paidAt`.
 6. Computes validity: uses course `validUntil` if in the future, otherwise `now + validityDays` (default 365 days).
-7. Creates a new `ACTIVE` enrollment (with the server-selected course medium, payment order link, total lecture count) or reactivates an existing non-active/expired enrollment.
+7. Creates a new `ACTIVE` enrollment (with the server-selected course medium, payment order link, total lecture count), reactivates an existing non-active/expired enrollment, or restores a soft-deleted enrollment row; active enrollments increment course `enrolledCount`.
 
 ---
 
@@ -321,7 +321,7 @@ sequenceDiagram
 
    - Amounts must always satisfy `finalAmount = baseAmount - courseDiscount - couponDiscount`.
    - A `SUCCESS` order cannot be moved to another status (`409`) and its amounts cannot be changed (`409`).
-   - Changing a non-success order to `status: "SUCCESS"` triggers finalization + enrollment activation. Changing to `FAILED`/`CANCELLED` clears `paidAt`.
+   - Changing a non-success order to `status: "SUCCESS"` triggers finalization + enrollment activation (other fields supplied in the same request are applied too); `REFUNDED`/`CANCELLED` orders cannot be moved to `SUCCESS` (`409`). Changing to `FAILED`/`CANCELLED` clears `paidAt`.
 
 5. **Manual verify** — `POST /api/v1/admin/payment-orders/:orderId/verify`
 

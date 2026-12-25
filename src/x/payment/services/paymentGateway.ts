@@ -1,3 +1,40 @@
+/**
+ * PAYMENT GATEWAY ENV CONFIGURATION
+ *
+ * Local / sandbox (.env):
+ *   NODE_ENV=development
+ *   PAYMENT_PROVIDER=cashfree             # cashfree | razorpay | auto
+ *   CASHFREE_ENV=sandbox
+ *   CASHFREE_CLIENT_ID=<sandbox client id>
+ *   CASHFREE_CLIENT_SECRET=<sandbox client secret>
+ *   CASHFREE_WEBHOOK_SECRET=              # leave empty; falls back to CASHFREE_CLIENT_SECRET
+ *
+ * Production checklist (set via process env / secret manager; never commit):
+ *   NODE_ENV=production
+ *   PAYMENT_PROVIDER=cashfree             # or razorpay; set explicitly when both are configured
+ *
+ *   Cashfree live:
+ *   CASHFREE_ENV=production
+ *   CASHFREE_CLIENT_ID=<live client id>
+ *   CASHFREE_CLIENT_SECRET=<live client secret>
+ *   CASHFREE_WEBHOOK_SECRET=              # keep empty unless Cashfree signs webhooks with a different secret
+ *   CASHFREE_API_VERSION=2023-08-01
+ *   CASHFREE_WEBHOOK_TOLERANCE_SECONDS=300
+ *   # Legacy aliases CASHFREE_APP_ID / CASHFREE_SECRET_KEY are also accepted.
+ *
+ *   Razorpay live:
+ *   RAZORPAY_KEY_ID=<live key id>
+ *   RAZORPAY_KEY_SECRET=<live key secret>
+ *   RAZORPAY_WEBHOOK_SECRET=<required: exact secret from Razorpay Dashboard -> Webhooks>
+ *   # Optional: RAZORPAY_API_BASE (defaults to https://api.razorpay.com/v1)
+ *
+ * Provider dashboard webhook URLs (public HTTPS; no localhost/ngrok in production):
+ *   Cashfree: https://<api-domain>/api/v1/payment/webhook/cashfree
+ *   Razorpay: https://<api-domain>/api/v1/payment/webhook/razorpay
+ * Cashfree dashboard: use webhook API version 2022-09-01 and enable
+ *   PAYMENT_SUCCESS_WEBHOOK + PAYMENT_FAILED_WEBHOOK.
+ * Razorpay dashboard: enable payment.captured, order.paid and payment.failed.
+ */
 import { createHmac } from "node:crypto";
 import { timingSafeCompare } from "../../../libs/timingSafeCompare";
 
@@ -991,7 +1028,9 @@ export class RazorpayPaymentGateway implements IPaymentGatewayProvider {
   }
 
   isConfigured(): boolean {
-    return Boolean(this.keyId && this.keySecret);
+    /// Require the webhook secret as well: without it a Razorpay order could
+    /// take payment but its webhook could never activate enrollment.
+    return Boolean(this.keyId && this.keySecret && this.webhookSecret);
   }
 
   private getApiHeaders(includeContentType = false): Record<string, string> {

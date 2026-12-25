@@ -41,7 +41,7 @@ Provider selection:
 Webhook credentials fail closed:
 
 - Cashfree signatures require `CASHFREE_CLIENT_SECRET` (or `CASHFREE_WEBHOOK_SECRET` if explicitly set to a different signing secret). Missing credentials → all Cashfree webhook signatures fail with `401`.
-- Razorpay signatures require `RAZORPAY_WEBHOOK_SECRET`, which must match the secret shown in Razorpay Dashboard → Webhooks. Missing secret → all Razorpay webhook signatures fail with `401`.
+- Razorpay signatures require `RAZORPAY_WEBHOOK_SECRET`, which must match the secret shown in Razorpay Dashboard → Webhooks. Missing secret → provider is treated as unconfigured (no new Razorpay checkout orders) and webhook signatures would fail with `401`.
 
 ## Dashboard webhook URLs
 

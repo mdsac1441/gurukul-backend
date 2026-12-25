@@ -1,3 +1,15 @@
+/**
+ * PRODUCTION WEBHOOK REQUIREMENTS
+ * - Expose the API over public HTTPS at /api/v1/payment/webhook/:provider and
+ *   configure that exact URL in the provider dashboard (Cashfree/Razorpay).
+ * - Reverse proxy/CDN must preserve the exact raw body bytes and forward
+ *   x-webhook-signature + x-webhook-timestamp (Cashfree) or
+ *   x-razorpay-signature (Razorpay); otherwise signature verification returns 401.
+ * - Gateway secrets live only in env (see paymentGateway.ts header). Never add
+ *   a user-auth requirement to this route: providers call it server-to-server.
+ * - Keep body limits and provider signature/replay checks enabled; use edge
+ *   rate limiting/WAF for public endpoints in production.
+ */
 import { Elysia } from "elysia";
 import { loadConfig, logger } from "../../../libs";
 import { authMiddleware } from "../../../middlewares/authMiddleware";
