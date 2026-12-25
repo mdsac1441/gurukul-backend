@@ -97,7 +97,7 @@ export default class PaymentRepository {
   }
 
   static async findOrderByProviderOrderId(providerOrderId: string) {
-    const [order] = await DBClient.select()
+    const orders = await DBClient.select()
       .from(paymentOrders)
       .where(
         and(
@@ -105,9 +105,17 @@ export default class PaymentRepository {
           isNull(paymentOrders.deletedAt)
         )
       )
-      .limit(1);
+      .limit(2);
 
-    return order ?? null;
+    /// Provider order IDs are intended to be unique. If legacy/admin data
+    /// ever created duplicates, refuse to guess which order a webhook belongs
+    /// to instead of activating the wrong enrollment.
+    if (orders.length > 1) {
+      logger.warn("Ambiguous provider order id lookup", { providerOrderId });
+      return null;
+    }
+
+    return orders[0] ?? null;
   }
 
   static async attachProviderOrder(
@@ -219,6 +227,11 @@ export default class PaymentRepository {
     providerSignature?: string | null;
     gatewayResponse?: Record<string, unknown>;
     paidAt?: Date | null;
+    /// Webhook finalization passes the values it validated before acquiring
+    /// the row lock so they are re-checked under the lock.
+    expectedProvider?: string;
+    expectedAmountPaise?: number;
+    expectedCurrency?: string;
   }) {
     return DBClient.transaction(async (tx) => {
       const [order] = await tx
@@ -251,6 +264,54 @@ export default class PaymentRepository {
           )
           .limit(1);
         return { order, enrollment: existingEnrollment ?? null, alreadyProcessed: true };
+      }
+
+      if (order.status === "REFUNDED" || order.status === "CANCELLED") {
+        throw new AppHttpError(
+          409,
+          `Payment order is ${order.status.toLowerCase()} and cannot be finalized`
+        );
+      }
+
+      const expectedMismatch =
+        (params.expectedProvider !== undefined &&
+          order.provider !== params.expectedProvider) ||
+        (params.expectedAmountPaise !== undefined &&
+          order.finalAmountPaise !== params.expectedAmountPaise) ||
+        (params.expectedCurrency !== undefined &&
+          order.currency.trim().toUpperCase() !==
+            params.expectedCurrency.trim().toUpperCase()) ||
+        (params.expectedProvider !== undefined &&
+          Boolean(params.providerOrderId) &&
+          order.providerOrderId !== params.providerOrderId);
+      if (expectedMismatch) {
+        throw new AppHttpError(
+          409,
+          "Payment order changed before finalization"
+        );
+      }
+
+      if (
+        params.providerOrderId &&
+        params.providerOrderId !== order.providerOrderId
+      ) {
+        const [providerOrderConflict] = await tx
+          .select({ id: paymentOrders.id })
+          .from(paymentOrders)
+          .where(
+            and(
+              eq(paymentOrders.providerOrderId, params.providerOrderId),
+              ne(paymentOrders.id, order.id),
+              isNull(paymentOrders.deletedAt)
+            )
+          )
+          .limit(1);
+        if (providerOrderConflict) {
+          throw new AppHttpError(
+            409,
+            "Provider order id already belongs to another payment order"
+          );
+        }
       }
 
       /// Serialize finalizations for the same user so concurrent paid orders
@@ -302,11 +363,12 @@ export default class PaymentRepository {
           ? existingEnrollment
           : null;
 
-      /// Consume coupon usage atomically when still available. For free/100%
-      /// coupon orders, fail closed if the coupon is no longer usable so its
-      /// usage limit cannot be bypassed. For paid orders, payment is already
+      /// Consume coupon usage atomically when a coupon discount was actually
+      /// applied and the coupon is still available. For free/100% coupon
+      /// orders, fail closed if the coupon is no longer usable so its usage
+      /// limit cannot be bypassed. For paid orders, payment is already
       /// captured; finalize at the paid amount rather than stranding it.
-      if (order.couponId) {
+      if (order.couponId && order.couponDiscountPaise > 0) {
         const [updatedCoupon] = await tx
           .update(coupons)
           .set({

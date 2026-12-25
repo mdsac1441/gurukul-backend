@@ -4,7 +4,7 @@ This document explains the complete Course module — both **Admin** and **User*
 
 Related docs:
 - [ADMIN_API.md](./ADMIN_API.md) — full request/response bodies for every admin resource.
-- [PAYMENT_API.md](./PAYMENT_API.md) and [payment.md](./payment.md) — course purchase/payment flow.
+- [PAYMENT_API.md](./PAYMENT_API.md) — course purchase/payment flow.
 - [AUTH_OTP_API.md](./AUTH_OTP_API.md) — user signup, login, OTP and logout.
 - [test.md](./test.md) — practice tests module.
 
@@ -375,8 +375,8 @@ sequenceDiagram
    - Request body only needs `courseId`, `paymentMethod` and optional `couponCode`; `medium` and `expectedTotalAmount` are not accepted inputs. The server automatically picks the course's default medium (`language` if available in `mediums`, else first medium, fallback `Hinglish`).
    - Server computes base price, course discount, coupon discount and final amount.
    - Free course or 100% discounted total → `201` and enrollment is activated immediately (`provider: "free_checkout"`).
-   - Paid course → `202` with `data.gatewayCheckout` (Cashfree or Razorpay payload), `data.order` in `PENDING`, `data.enrollment: null`. Complete checkout on the gateway; client redirect success does not activate enrollment.
-   - Detailed request/response and provider/webhook rules: [payment.md](./payment.md).
+   - Paid course → `202` with `data.gatewayCheckout` (Cashfree hosted `checkoutUrl` or Razorpay payload), `data.order` in `PENDING`, `data.enrollment: null`. Complete checkout on the gateway and return to the frontend via `CASHFREE_RETURN_URL`; client redirect success does not activate enrollment.
+   - Detailed request/response and provider/webhook rules: [PAYMENT_API.md](./PAYMENT_API.md).
 
 5. **Webhook confirms paid payment** — gateway sends a signed server-to-server `POST /api/v1/payment/webhook/cashfree` or `POST /api/v1/payment/webhook/razorpay`. The backend verifies signature (and Cashfree timestamp freshness), matching order/provider/references/amount/currency, then atomically finalizes `SUCCESS` + `ACTIVE` enrollment (idempotent); failure webhooks mark the order `FAILED`. Configure the public HTTPS webhook URL in the provider dashboard; `localhost` cannot receive provider webhooks.
 

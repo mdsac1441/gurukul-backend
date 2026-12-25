@@ -7,6 +7,9 @@
  *   x-razorpay-signature (Razorpay); otherwise signature verification returns 401.
  * - Gateway secrets live only in env (see paymentGateway.ts header). Never add
  *   a user-auth requirement to this route: providers call it server-to-server.
+ * - Cashfree uses hosted checkout: frontend redirects the browser to the
+ *   returned checkoutUrl; no frontend gateway SDK/secret is needed. Configure
+ *   CASHFREE_RETURN_URL so Cashfree redirects back to the frontend result page.
  * - Keep body limits and provider signature/replay checks enabled; use edge
  *   rate limiting/WAF for public endpoints in production.
  */
@@ -111,7 +114,7 @@ const protectedPaymentRoutes = new Elysia()
         tags: [tag],
         summary: "Purchase a course",
         description:
-          "Creates a payment order for a course using server-side pricing and the course's default medium. Body accepts only courseId, paymentMethod and optional couponCode. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details and activate enrollment only after a signed gateway webhook is verified.",
+          "Creates a payment order for a course using server-side pricing and the course's default medium. Body accepts only courseId, paymentMethod and optional couponCode. Free or fully discounted purchases enroll immediately; paid orders return gateway checkout details (Cashfree hosted checkoutUrl for browser redirect) and activate enrollment only after a signed gateway webhook is verified.",
       },
     }
   )

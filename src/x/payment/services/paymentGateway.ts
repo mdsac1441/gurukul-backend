@@ -8,6 +8,8 @@
  *   CASHFREE_CLIENT_ID=<sandbox client id>
  *   CASHFREE_CLIENT_SECRET=<sandbox client secret>
  *   CASHFREE_WEBHOOK_SECRET=              # leave empty; falls back to CASHFREE_CLIENT_SECRET
+ *   CASHFREE_RETURN_URL=http://localhost:3000/payment/result?order_id={order_id}
+ *                                         # frontend result page Cashfree sends the user back to
  *
  * Production checklist (set via process env / secret manager; never commit):
  *   NODE_ENV=production
@@ -20,6 +22,8 @@
  *   CASHFREE_WEBHOOK_SECRET=              # keep empty unless Cashfree signs webhooks with a different secret
  *   CASHFREE_API_VERSION=2023-08-01
  *   CASHFREE_WEBHOOK_TOLERANCE_SECONDS=300
+ *   CASHFREE_RETURN_URL=https://<frontend-domain>/payment/result?order_id={order_id}
+ *                                         # required for redirect-back UX; public HTTPS frontend URL
  *   # Legacy aliases CASHFREE_APP_ID / CASHFREE_SECRET_KEY are also accepted.
  *
  *   Razorpay live:
@@ -27,6 +31,16 @@
  *   RAZORPAY_KEY_SECRET=<live key secret>
  *   RAZORPAY_WEBHOOK_SECRET=<required: exact secret from Razorpay Dashboard -> Webhooks>
  *   # Optional: RAZORPAY_API_BASE (defaults to https://api.razorpay.com/v1)
+ *
+ * Cashfree checkout flow (hosted checkout, no browser SDK):
+ *   - Backend returns checkoutPayload.checkoutUrl
+ *       sandbox:    https://payments-test.cashfree.com/order/#<paymentSessionId>
+ *       production: https://payments.cashfree.com/order/#<paymentSessionId>
+ *   - Frontend redirects the browser to checkoutUrl. Cashfree redirects back to
+ *     CASHFREE_RETURN_URL (order_id query param added when placeholder is absent).
+ *   - Never trust the browser redirect for activation: the frontend polls
+ *     /api/v1/payment/orders/:orderNumber/status and enrollment activates only
+ *     after the signed webhook is processed.
  *
  * Provider dashboard webhook URLs (public HTTPS; no localhost/ngrok in production):
  *   Cashfree: https://<api-domain>/api/v1/payment/webhook/cashfree
@@ -41,6 +55,9 @@ import { timingSafeCompare } from "../../../libs/timingSafeCompare";
 const GATEWAY_TIMEOUT_MS = 10_000;
 const CASHFREE_PROD_API_BASE = "https://api.cashfree.com/pg";
 const CASHFREE_SANDBOX_API_BASE = "https://sandbox.cashfree.com/pg";
+const CASHFREE_PROD_CHECKOUT_BASE = "https://payments.cashfree.com/order/#";
+const CASHFREE_SANDBOX_CHECKOUT_BASE = "https://payments-test.cashfree.com/order/#";
+const CASHFREE_RETURN_URL_MAX_LENGTH = 250;
 const DEFAULT_CASHFREE_API_VERSION = "2023-08-01";
 const RAZORPAY_DEFAULT_API_BASE = "https://api.razorpay.com/v1";
 const DEFAULT_CASHFREE_WEBHOOK_TOLERANCE_SECONDS = 300;
@@ -284,6 +301,59 @@ const resolveCashfreeApiBaseUrl = (): string => {
     : CASHFREE_SANDBOX_API_BASE;
 };
 
+/// Build the hosted-checkout return URL from CASHFREE_RETURN_URL.
+/// Supports the `{order_id}` placeholder; if absent, appends `order_id`.
+/// Returns `url: null` only when a configured value is invalid so checkout
+/// fails with a clear configuration error instead of silently dropping it.
+const resolveCashfreeReturnUrl = (
+  orderNumber: string
+): { url: string | null; error?: string } => {
+  const configured = (process.env.CASHFREE_RETURN_URL || "").trim();
+  if (!configured) return { url: null };
+
+  const hasPlaceholder = configured.includes("{order_id}");
+  const candidate = hasPlaceholder
+    ? configured.split("{order_id}").join(orderNumber)
+    : configured;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { url: null, error: "CASHFREE_RETURN_URL must be a valid URL" };
+  }
+
+  const isProduction = process.env.NODE_ENV === "production";
+  const protocolAllowed =
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" && !isProduction);
+  if (!protocolAllowed) {
+    return {
+      url: null,
+      error: "CASHFREE_RETURN_URL must use https in production",
+    };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      url: null,
+      error: "CASHFREE_RETURN_URL must not contain credentials",
+    };
+  }
+
+  if (!hasPlaceholder) {
+    parsed.searchParams.set("order_id", orderNumber);
+  }
+
+  const finalUrl = parsed.toString();
+  if (finalUrl.length > CASHFREE_RETURN_URL_MAX_LENGTH) {
+    return {
+      url: null,
+      error: `CASHFREE_RETURN_URL must be at most ${CASHFREE_RETURN_URL_MAX_LENGTH} characters`,
+    };
+  }
+  return { url: finalUrl };
+};
+
 const FAILED_STATUSES = new Set([
   "FAILED",
   "USER_DROPPED",
@@ -426,6 +496,18 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
       };
     }
 
+    const returnUrlResult = resolveCashfreeReturnUrl(input.orderNumber);
+    if (returnUrlResult.error) {
+      return {
+        configured: true,
+        provider: this.name,
+        status: "FAILED",
+        providerOrderId: null,
+        checkoutPayload: null,
+        failureReason: returnUrlResult.error,
+      };
+    }
+
     const customerDetails: Record<string, string> = {
       customer_id: normalizeCustomerId(input.customerId ?? input.userId),
       customer_phone: normalizeCustomerPhone(input.customerPhone),
@@ -448,9 +530,9 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
     orderTags.payment_method = input.paymentMethod;
 
     const paymentMethods = CASHFREE_PAYMENT_METHODS[input.paymentMethod];
-    const orderMeta = paymentMethods
-      ? { payment_methods: paymentMethods }
-      : undefined;
+    const orderMeta: Record<string, string> = {};
+    if (paymentMethods) orderMeta.payment_methods = paymentMethods;
+    if (returnUrlResult.url) orderMeta.return_url = returnUrlResult.url;
 
     try {
       const response = await fetch(`${this.apiBaseUrl}/orders`, {
@@ -462,7 +544,9 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
           order_currency: input.currency.toUpperCase(),
           customer_details: customerDetails,
           order_tags: orderTags,
-          ...(orderMeta ? { order_meta: orderMeta } : {}),
+          ...(Object.keys(orderMeta).length > 0
+            ? { order_meta: orderMeta }
+            : {}),
         }),
         signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
       });
@@ -497,6 +581,14 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
         };
       }
 
+      const checkoutBaseUrl =
+        this.apiBaseUrl === CASHFREE_PROD_API_BASE
+          ? CASHFREE_PROD_CHECKOUT_BASE
+          : CASHFREE_SANDBOX_CHECKOUT_BASE;
+      const checkoutUrl = `${checkoutBaseUrl}${encodeURIComponent(
+        paymentSessionId
+      )}`;
+
       return {
         configured: true,
         provider: this.name,
@@ -509,6 +601,8 @@ export class CashfreePaymentGateway implements IPaymentGatewayProvider {
           providerOrderId: returnedOrderId,
           cfOrderId: idToString(data.cf_order_id),
           paymentSessionId,
+          checkoutUrl,
+          returnUrl: returnUrlResult.url,
           amountPaise: input.amountPaise,
           amount: paiseToAmount(input.amountPaise),
           currency: input.currency.toUpperCase(),

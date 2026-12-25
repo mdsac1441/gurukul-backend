@@ -627,6 +627,8 @@ CASHFREE_WEBHOOK_SECRET=      # optional override; leave empty (Cashfree signs w
 CASHFREE_WEBHOOK_TOLERANCE_SECONDS=300  # Cashfree signed timestamp freshness window
 CASHFREE_ENV=sandbox          # sandbox | production
 CASHFREE_API_VERSION=2023-08-01
+CASHFREE_RETURN_URL=https://<frontend-domain>/payment/result?order_id={order_id}
+                              # hosted checkout redirect-back page; HTTPS in production
 
 # Razorpay
 RAZORPAY_KEY_ID=
@@ -677,7 +679,10 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
                 Unconfigured gateway → 202 with requiresGatewayConfiguration:true.
                 Client cannot activate paid enrollment via purchase body.
 
-4. Complete checkout on the selected gateway (Cashfree paymentSessionId or Razorpay key/order_id).
+4. Complete checkout on the selected gateway:
+   - Cashfree hosted checkout (no SDK): redirect browser to `gatewayCheckout.checkoutUrl`.
+     Cashfree redirects back to `CASHFREE_RETURN_URL`; then poll status (step 7).
+   - Razorpay: Checkout JS using `gatewayCheckout.key` + `gatewayCheckout.razorpayOrderId`.
 
 5. Server-to-server signed webhook (the ONLY paid activation path):
    POST /api/v1/payment/webhook/cashfree             [signature headers, no Bearer]
@@ -712,11 +717,11 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
 | `paymentMethod` | enum | Yes | `upi_gpay`, `upi_phonepe`, `card`, `netbanking`, `wallet`. |
 | `couponCode` | string (max 50) | No | Validated server-side: active, date window, course scope, maxUses, minOrderAmount. |
 
-Purchase checks: course exists/published (`404`), enrollment window open (`400`), no active non-expired enrollment (`409`). `medium` and `expectedTotalAmount` are not read from the request; server chooses the default course medium (`language` if in `mediums`, else first medium, fallback `Hinglish`). Server computes base price, course discount, coupon discount and final amount in paise. Free/full-discount path finalizes transaction + enrollment immediately. Paid path always creates the local order in `PENDING` and never activates enrollment; legacy `paymentVerification` input is not accepted.
+Purchase checks: course exists/published (`404`), enrollment window open (`400`), no active non-expired enrollment (`409`). `medium` and `expectedTotalAmount` are not read from the request; server chooses the default course medium (`language` if in `mediums`, else first medium, fallback `Hinglish`). `couponCode` is ignored for free courses so it is never consumed. Server computes base price, course discount, coupon discount and final amount in paise. Free/full-discount path finalizes transaction + enrollment immediately. Paid path always creates the local order in `PENDING` and never activates enrollment; legacy `paymentVerification` input is not accepted.
 
 Gateway checkout payload key fields:
 
-- Cashfree: `provider:"cashfree"`, `orderId`/`orderNumber`/`providerOrderId` (merchant `ORD-...`), `cfOrderId`, `paymentSessionId`, `amount`, `amountPaise`, `currency`, `preferredMethod`, `orderStatus`.
+- Cashfree: `provider:"cashfree"`, `orderId`/`orderNumber`/`providerOrderId` (merchant `ORD-...`), `cfOrderId`, `paymentSessionId`, `checkoutUrl` (hosted checkout URL), `returnUrl`, `amount`, `amountPaise`, `currency`, `preferredMethod`, `orderStatus`.
 - Razorpay: `provider:"razorpay"`, `orderId`/`providerOrderId`/`razorpayOrderId` (`order_...`), `razorpayKeyId`/`key`, `orderNumber`, `amount`, `amountPaise`, `currency`, `preferredMethod`, `orderStatus`, `notes` (`order_number`, `course_id`, `user_id`, `payment_method`), `prefill`.
 
 #### `/verify` behavior (read-only status check)
@@ -741,7 +746,7 @@ Gateway checkout payload key fields:
 - Cashfree success events: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_SUCCESS`; failure events: `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_FAILED`, `PAYMENT_USER_DROPPED_WEBHOOK`, `PAYMENT_USER_DROPPED`. Success requires matching order/payment IDs, `payment_status SUCCESS`, captured, valid payment ID, and matching order/payment amount+currency.
 - Razorpay success events: `payment.captured`, `order.paid`; failure event: `payment.failed`. Success requires captured payment, non-empty payment ID, consistent order/payment order IDs, and consistent order/payment amount+currency when order entity present.
 - Handler finds local order by provider order ID, requires `order.provider === :provider`, validates any order/course/user references present, and requires event amount (paise) + currency to exactly match the local order. Mismatch → `200 handled:false`.
-- Success → row-locked transaction finalizes order `SUCCESS`, creates/reactivates/restores an `ACTIVE` enrollment, writes receipt/provider IDs; already `SUCCESS` returns existing order/enrollment with `alreadyProcessed:true` (idempotent; no duplicate enrollment/coupon usage); `REFUNDED`/`CANCELLED` ignored. A paid order still finalizes if the user already has an active enrollment (reusing it) or if a coupon's limit/validity changed after checkout (coupon usage is then not incremented); zero-amount coupon orders still fail closed when the coupon is no longer usable.
+- Success → row-locked transaction finalizes order `SUCCESS`, creates/reactivates/restores an `ACTIVE` enrollment, writes receipt/provider IDs; already `SUCCESS` returns existing order/enrollment with `alreadyProcessed:true` (idempotent; no duplicate enrollment/coupon usage); `REFUNDED`/`CANCELLED` ignored. Webhook finalization re-checks provider/order ID/amount/currency under the row lock and rejects concurrent changes (`handled:false`). A paid order still finalizes if the user already has an active enrollment (reusing it) or if a coupon's limit/validity changed after checkout (coupon usage is then not incremented); zero-amount coupon orders still fail closed when the coupon is no longer usable.
 - Failure → marks order `FAILED` only when not `SUCCESS`/`REFUNDED`/`CANCELLED`; late failure never regresses `SUCCESS`.
 - Duplicate/retried/concurrent events are safe due order-state idempotency, conditional updates and row locking.
 - Authenticated ignored/mismatched/unknown events return `200 handled:false` so gateway does not retry endlessly.
@@ -750,13 +755,13 @@ Gateway checkout payload key fields:
 
 `finalizeOrderSuccessAndEnrollTx`:
 
-1. Locks order (`FOR UPDATE`); if already `SUCCESS`, returns existing order + enrollment.
-2. Ensures course still `PUBLISHED` and not deleted (`404` otherwise).
-3. Rejects active non-expired existing enrollment (`409`).
-4. If coupon used, increments `usedCount` atomically only while still valid/active and under `maxUses` (`400` otherwise).
-5. Marks order `SUCCESS`, writes receipt number, provider IDs, gateway response, clears failure reason, sets `paidAt`.
-6. Computes validity from course `validUntil` if future, else `now + validityDays` (default 365 days).
-7. Creates `ACTIVE` enrollment with server-selected course medium/payment link/total lecture count, or reactivates an existing inactive/expired enrollment.
+1. Locks order (`FOR UPDATE`); if already `SUCCESS`, returns existing order + enrollment (`alreadyProcessed: true`). Rejects `REFUNDED`/`CANCELLED` (`409`). Webhook finalization also re-checks provider, provider order ID, amount and currency under the lock (`409` if changed).
+2. Rejects a `providerOrderId` already attached to another non-deleted order (`409`).
+3. Locks the user row to serialize concurrent finalizations; ensures course still exists and is not soft-deleted (`404` otherwise; unpublished/archived after checkout is allowed).
+4. Finds `(userId, courseId)` enrollment including soft-deleted rows: reuses an active non-expired enrollment (paid order still finalizes) or restores/reactivates an existing inactive/expired/soft-deleted row; otherwise inserts a new enrollment.
+5. If a coupon discount was applied (`couponDiscountPaise > 0`), increments `usedCount` atomically only while still active/in-window/under `maxUses`. Zero-amount orders fail closed (`400`) when the coupon is no longer usable; paid orders log a warning and still finalize at the captured amount without incrementing.
+6. Marks order `SUCCESS`, writes receipt number, provider IDs, gateway response, clears failure reason, sets `paidAt`.
+7. Computes validity from future course `validUntil`, else `now + validityDays` (default 365 days); sets enrollment `ACTIVE` with fresh dates/medium (preserving progress fields on reactivation) and increments `enrolledCount`.
 
 ### 7.3 User/webhook payment endpoints
 
@@ -874,20 +879,20 @@ Expected for a paid course:
 - `data.order.status === "PENDING"`, `data.order.provider === "cashfree"`
 - `data.order.orderNumber` looks like `ORD-...`
 - `data.receipt === null`, `data.enrollment === null`, `data.enrollmentActivated === false`
-- `data.gatewayCheckout.provider === "cashfree"` with `paymentSessionId` present and matching `amount`/`amountPaise`
+- `data.gatewayCheckout.provider === "cashfree"` with `checkoutUrl` present (and `paymentSessionId` present) and matching `amount`/`amountPaise`
 
 ```bash
 export ORDER_NUMBER='<data.order.orderNumber>'
 export PROVIDER_ORDER_ID='<data.gatewayCheckout.providerOrderId>'
-export PAYMENT_SESSION_ID='<data.gatewayCheckout.paymentSessionId>'
+export CHECKOUT_URL='<data.gatewayCheckout.checkoutUrl>'
 ```
 
-If you get `202` with `requiresGatewayConfiguration: true` / `provider:"unconfigured"`, Cashfree credentials are missing. `400`/`409` means paid+published course missing or user already actively enrolled.
+`checkoutUrl` is `https://payments-test.cashfree.com/order/#<paymentSessionId>` in sandbox and `https://payments.cashfree.com/order/#<paymentSessionId>` in production. If you get `202` with `requiresGatewayConfiguration: true` / `provider:"unconfigured"`, Cashfree credentials are missing. `400`/`409` means paid+published course missing or user already actively enrolled.
 
-Step 4 — Complete the Cashfree sandbox payment:
+Step 4 — Complete the Cashfree sandbox payment (hosted checkout, no browser SDK):
 
-- Cashfree JS SDK: `const cashfree = Cashfree({ mode: "sandbox" }); cashfree.checkout({ paymentSessionId: PAYMENT_SESSION_ID, redirectTarget: "_self" });`
-- Or hosted test URL: `https://payments-test.cashfree.com/order/#<PAYMENT_SESSION_ID>`
+- Redirect the browser to `checkoutUrl` (or simply open `https://payments-test.cashfree.com/order/#<PAYMENT_SESSION_ID>` manually for testing).
+- After payment/failure/cancel, Cashfree redirects the browser to `returnUrl` (from `CASHFREE_RETURN_URL`, with `order_id` query param). That redirect is display-only; poll the status API to confirm.
 
 Use Cashfree sandbox instruments: UPI VPA `testsuccess@gocash` for success (`testfailure@gocash` / `testinvalid@gocash` for failure). For sandbox cards use the official Cashfree test-card table (fixed metadata expiry `03/2028`, CVV `123`, cardholder name `Test`, OTP `111000`). Never use real cards in sandbox.
 
@@ -1199,7 +1204,7 @@ All routes below require `test:manage`.
    ├─ Free/100% coupon: 201 enrollment ACTIVE → jump to 10
    └─ Paid: 202 order PENDING + gatewayCheckout
 
-6. Complete gateway checkout. Browser/redirect success does NOT activate enrollment.
+6. Complete gateway checkout: for Cashfree redirect the browser to `gatewayCheckout.checkoutUrl` (hosted checkout, no browser SDK) and let Cashfree return to `CASHFREE_RETURN_URL`; for Razorpay use Checkout JS with `gatewayCheckout.key` + `gatewayCheckout.razorpayOrderId`. Browser/redirect success does NOT activate enrollment.
 
 7. Gateway → server signed webhook (required for paid activation):
    POST /api/v1/payment/webhook/cashfree or /razorpay
@@ -1283,8 +1288,11 @@ Option 2 — Manual/backfill payment order:
 3. Student GET /api/v1/payment/orders/:orderNumber/status → receipt + enrollment
 4. Student GET /api/v1/course/my-enrollments → access content
 
-Note: DELETE /api/v1/admin/payment-orders/:orderId only soft-deletes the order; it does not
-      revoke an enrollment that was already activated.
+Note: DELETE /api/v1/admin/payment-orders/:orderId only soft-deletes the order, and
+      moving an order to REFUNDED/CANCELLED does not revoke an enrollment that was
+      already activated. Use PATCH /api/v1/admin/enrollments/:enrollmentId (status
+      EXPIRED/CANCELLED or validUntil) or DELETE /api/v1/admin/enrollments/:enrollmentId
+      when access must be removed (e.g. after a refund/chargeback).
 ```
 
 ### Journey E — Forgot password recovery
@@ -1517,4 +1525,3 @@ The module-focused files remain available for deeper request/response examples:
 - [PAYMENT_API.md](./PAYMENT_API.md)
 - [course.md](./course.md)
 - [test.md](./test.md)
-- [payment.md](./payment.md)

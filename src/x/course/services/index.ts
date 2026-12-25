@@ -482,6 +482,12 @@ export const getEnrolledBatchDetailsService = async (
     enrollment.status,
     enrollment.validUntil
   );
+  if (validity.effectiveStatus !== "ACTIVE" || validity.isExpired) {
+    throw new AppHttpError(
+      403,
+      "Your course enrollment has expired or is inactive"
+    );
+  }
   const data = await CourseRepository.findEnrolledBatchData(
     userRecord.id,
     enrollment.courseId

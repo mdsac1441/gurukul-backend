@@ -43,6 +43,17 @@ const buildPaymentOrderCreateValues = async (input: PaymentOrderCreateBody) => {
   );
   if (duplicate) throw new AppHttpError(409, "Order number already exists");
 
+  const providerOrderId = input.providerOrderId?.trim() || null;
+  if (providerOrderId) {
+    const duplicateProviderOrder =
+      await PaymentAdminRepository.findPaymentOrderByProviderOrderId(
+        providerOrderId
+      );
+    if (duplicateProviderOrder) {
+      throw new AppHttpError(409, "Provider order id already exists");
+    }
+  }
+
   const medium = normalizeMediumForCourse(course, input.medium);
   let couponId: string | null = input.couponId ?? null;
   let couponCode: string | null = input.couponCode
@@ -106,7 +117,7 @@ const buildPaymentOrderCreateValues = async (input: PaymentOrderCreateBody) => {
     medium,
     paymentMethod: input.paymentMethod,
     provider: optionalText(input.provider, "provider", 50, "manual"),
-    providerOrderId: input.providerOrderId ?? null,
+    providerOrderId,
     providerPaymentId: input.providerPaymentId ?? null,
     providerSignature: input.providerSignature ?? null,
     currency: normalizeCurrency(input.currency, course.currency),
@@ -215,7 +226,18 @@ export const updatePaymentOrderService = async (
     );
   }
   if (replace || input.providerOrderId !== undefined) {
-    values.providerOrderId = input.providerOrderId ?? null;
+    const nextProviderOrderId = input.providerOrderId?.trim() || null;
+    if (nextProviderOrderId) {
+      const duplicateProviderOrder =
+        await PaymentAdminRepository.findPaymentOrderByProviderOrderId(
+          nextProviderOrderId,
+          existing.id
+        );
+      if (duplicateProviderOrder) {
+        throw new AppHttpError(409, "Provider order id already exists");
+      }
+    }
+    values.providerOrderId = nextProviderOrderId;
   }
   if (replace || input.providerPaymentId !== undefined) {
     values.providerPaymentId = input.providerPaymentId ?? null;
@@ -367,11 +389,27 @@ export const verifyPaymentOrderService = async (
   }
 
   const receiptNumber = input.receiptNumber ?? generateReceiptNumber();
+  const requestedProviderOrderId = input.providerOrderId?.trim() || null;
+  const nextProviderOrderId =
+    requestedProviderOrderId ?? order.providerOrderId;
+  if (
+    requestedProviderOrderId &&
+    requestedProviderOrderId !== order.providerOrderId
+  ) {
+    const duplicateProviderOrder =
+      await PaymentAdminRepository.findPaymentOrderByProviderOrderId(
+        requestedProviderOrderId,
+        order.id
+      );
+    if (duplicateProviderOrder) {
+      throw new AppHttpError(409, "Provider order id already exists");
+    }
+  }
   const finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
     orderId: order.id,
     receiptNumber,
     provider: order.provider || "manual",
-    providerOrderId: input.providerOrderId ?? order.providerOrderId,
+    providerOrderId: nextProviderOrderId,
     providerPaymentId: input.providerPaymentId ?? order.providerPaymentId,
     providerSignature: input.providerSignature ?? order.providerSignature,
     gatewayResponse: input.gatewayResponse ?? order.gatewayResponse ?? undefined,
