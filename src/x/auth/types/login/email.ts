@@ -10,9 +10,6 @@ const loginWithEmailSchemaRequest = t.Object({
 })
 
 const loginWithEmailSchemaResponse = t.Object({
-    otpRequired: t.Boolean(),
-    email: t.String(),
-    expiresIn: t.Optional(t.Number()),
     cookies: t.Optional(
         t.Object({
             accessToken: t.Optional(t.String()),

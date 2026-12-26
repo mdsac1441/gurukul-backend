@@ -7,7 +7,7 @@ export default class AuthRepository {
             const [newAuth] = await DBClient.insert(auths).values(userData).returning();
             return newAuth;
         } catch (error) {
-            throw new Error("Failed to create user");
+            throw new Error("Auth: Failed to create user");
         }
     }
 
