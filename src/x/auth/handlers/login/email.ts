@@ -18,9 +18,6 @@ export const withEmail = new Elysia()
         code: 200,
         msg: data.message,
         data: {
-          otpRequired: data.otpRequired,
-          email: data.email,
-          expiresIn: data.expiresIn,
           ...(data.cookies ? { cookies: data.cookies } : {}),
         }
       }

@@ -1,6 +1,6 @@
 import { hashPassword, generateReferralCode, generateRandomNickname, validatePassword } from "../../../../libs"
 import UserRepository from "../../../user/repositories";
-import { sendEmailOTP } from "../../helpers";
+import { returnAuthTokens, sendEmailOTP } from "../../helpers";
 import AuthRepository from "../../repositories";
 import { SignupWithEmail } from "../../types/signup";
 
@@ -20,8 +20,8 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
     const auth = await AuthRepository.readOneByEmail(email);
     if (auth && auth.email) {
-        if (!auth.isEmailVerified) {
-            const otp = await sendEmailOTP({
+        if (!auth.isEmailVerified && process.env.MFX_VERIFY_EMAIL_STATUS === "true") {
+            await sendEmailOTP({
                 authId: auth.id,
                 email: auth.email,
                 purpose: "EMAIL_VERIFICATION",
@@ -29,9 +29,7 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
             return {
                 message: "You are already registered but your email is not verified. A new OTP has been sent to your email.",
-                otpRequired: true,
-                email: auth.email,
-                expiresIn: otp.expiresIn,
+                cookies: undefined
             };
         }
         throw new Error("Email already in use");
@@ -54,21 +52,23 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
     const hashedPassword = await hashPassword(password);
 
     /// Create the user in database
-    const { referralCode: _referralCode, ...authData } = userData;
-    const newAuth = await AuthRepository.create({ ...authData, consentAt: new Date(), password: hashedPassword });
-    if (!newAuth) throw new Error('Signup failed, please try again later.')
+    const newAuth = await AuthRepository.create({
+        email,
+        password: hashedPassword,
+        consentAt: new Date(),
+    });
+    if (!newAuth) throw new Error('Auth: Signup failed, please try again later.')
 
-    const nickname = generateRandomNickname();
     const newUser = await UserRepository.create({
         authId: newAuth.id,
         referralCode: generateReferralCode(newAuth.id),
-        nickName: nickname,
+        nickName: generateRandomNickname(),
         marketingConsent: consent,
         acceptedTermsAt: new Date(),
         acceptedPrivacyAt: new Date()
     })
 
-    if (!newUser) throw new Error('Signup failed, please try again later.');
+    if (!newUser) throw new Error('User: Signup failed, please try again later.');
 
     if (referrer) {
         await UserRepository.createReferral({
@@ -77,18 +77,22 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
         });
     }
 
-    const otp = await sendEmailOTP({
-        authId: newAuth.id,
-        email: newAuth.email,
-        purpose: "EMAIL_VERIFICATION",
-        nickName: newUser.nickName,
-        createdAt: newUser.createdAt,
-    });
 
-    return {
-        message: "Registration successful. Please verify your email with the OTP sent to your inbox.",
-        otpRequired: true,
-        email: newAuth.email,
-        expiresIn: otp.expiresIn,
-    };
+    if (process.env.MFX_VERIFY_EMAIL_STATUS === "true") {
+        await sendEmailOTP({
+            authId: newAuth.id,
+            email: newAuth.email,
+            purpose: "EMAIL_VERIFICATION",
+            nickName: newUser.nickName,
+            createdAt: newUser.createdAt,
+        });
+        return {
+            message: "Registration successful, please verify your email",
+        };
+    } else {
+        return returnAuthTokens({
+            auth: newAuth,
+            message: "You have been registered successfully",
+        });
+    }
 }

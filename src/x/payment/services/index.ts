@@ -105,7 +105,9 @@ export const createEnrollmentPurchaseService = async (
   let appliedCouponCode: string | null = null;
   let couponDiscountPaise = 0;
 
-  if (couponCode) {
+  /// Free courses need no coupon; ignore coupon input so a coupon is never
+  /// consumed or shown on a zero-price course order.
+  if (couponCode && courseSellingPaise > 0) {
     const coupon = await PaymentRepository.findCouponByCode(couponCode);
     if (!coupon || !coupon.isActive) {
       throw new AppHttpError(400, "Invalid or inactive coupon code");
@@ -508,15 +510,33 @@ export const handlePaymentWebhookService = async (
       };
     }
 
-    const finalized =
-      await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
+    let finalized;
+    try {
+      finalized = await PaymentRepository.finalizeOrderSuccessAndEnrollTx({
         orderId: order.id,
         receiptNumber: generateReceiptNumber(),
         provider: gateway.name,
         providerOrderId,
         providerPaymentId: event.providerPaymentId,
         gatewayResponse: root,
+        /// Re-check these under the order row lock inside the transaction so
+        /// an admin/runtime status, provider or amount change cannot race
+        /// with webhook finalization.
+        expectedProvider: gateway.name,
+        expectedAmountPaise: event.amountPaise,
+        expectedCurrency: eventCurrency,
       });
+    } catch (error) {
+      if (error instanceof AppHttpError && error.statusCode === 409) {
+        logger.warn("Payment webhook success not finalized", {
+          provider: gateway.name,
+          orderNumber: order.orderNumber,
+          reason: error.message,
+        });
+        return { handled: false, reason: error.message };
+      }
+      throw error;
+    }
     logger.info("Payment webhook finalized order", {
       provider: gateway.name,
       orderNumber: order.orderNumber,

@@ -20,6 +20,9 @@ CASHFREE_WEBHOOK_SECRET=
 CASHFREE_WEBHOOK_TOLERANCE_SECONDS=300
 CASHFREE_ENV=sandbox          # sandbox | production
 CASHFREE_API_VERSION=2023-08-01
+# Hosted checkout redirect-back page (recommended; HTTPS required in production).
+# {order_id} is replaced with the order number; if omitted, order_id is appended.
+CASHFREE_RETURN_URL=https://<frontend-domain>/payment/result?order_id={order_id}
 
 # Razorpay
 RAZORPAY_KEY_ID=
@@ -71,13 +74,13 @@ Body:
 ```
 
 - Body accepts only `courseId`, `paymentMethod` and optional `couponCode`. `medium` and `expectedTotalAmount` are not required or read; the server automatically selects the course's default medium (course `language` if available in `mediums`, otherwise the first medium, fallback `Hinglish`).
-- Prices, coupons, and discounts are always computed server-side.
+- Prices, coupons, and discounts are always computed server-side. `couponCode` is ignored on free courses (no coupon lookup/consumption).
 - Free courses / 100% discounts enroll immediately (`201`, `provider: "free_checkout"`).
 - Paid courses initialize an order with the active gateway and return `202` with `gatewayCheckout` and `order.status = "PENDING"`. They do **not** activate enrollment.
 - Gateway initialization failure marks the local order `FAILED` and returns `502`.
 - Legacy `paymentVerification` input is no longer supported/needed; client-submitted payment proof is ignored and cannot activate a paid course.
 
-Cashfree `gatewayCheckout`:
+Cashfree `gatewayCheckout` (hosted checkout — frontend redirects the browser to `checkoutUrl`, no SDK required):
 
 ```json
 {
@@ -87,6 +90,8 @@ Cashfree `gatewayCheckout`:
   "orderNumber": "ORD-...",
   "cfOrderId": 123456,
   "paymentSessionId": "session_...",
+  "checkoutUrl": "https://payments-test.cashfree.com/order/#session_...",
+  "returnUrl": "https://<frontend-domain>/payment/result?order_id=ORD-...",
   "amount": 100,
   "amountPaise": 10000,
   "currency": "INR",
@@ -94,6 +99,10 @@ Cashfree `gatewayCheckout`:
   "orderStatus": "ACTIVE"
 }
 ```
+
+- `checkoutUrl` is `https://payments-test.cashfree.com/order/#<paymentSessionId>` when `CASHFREE_ENV=sandbox`, and `https://payments.cashfree.com/order/#<paymentSessionId>` when `CASHFREE_ENV=production`.
+- `returnUrl` comes from `CASHFREE_RETURN_URL` (configured on the backend, never client-supplied). If the configured value has `{order_id}`, it is replaced with the order number; otherwise `order_id` is appended as a query parameter. Configure it to the frontend payment-result page, e.g. `https://app.example.com/payment/result?order_id={order_id}` (HTTPS required when `NODE_ENV=production`).
+- After payment, Cashfree redirects the browser to `returnUrl`. Do not activate enrollment or trust success from that redirect; the frontend only stores `orderNumber` from the URL/state and polls `GET /api/v1/payment/orders/:orderNumber/status` until webhook-confirmed `SUCCESS`.
 
 Razorpay `gatewayCheckout`:
 
@@ -172,7 +181,15 @@ Public webhook endpoint for `cashfree` and `razorpay`.
   - Event amount (converted to paise) and currency must exactly equal the local order's `finalAmountPaise` and `currency`; otherwise event is ignored (`handled: false`).
   - Success events require a provider payment ID.
 - **Idempotent finalization:**
-  - Success → single DB transaction with row lock; if order is already `SUCCESS`, returns existing order/enrollment (`alreadyProcessed: true`) without duplicating enrollment, receipt, or coupon usage. Refuses to finalize `REFUNDED`/`CANCELLED`.
+  - Success → single DB transaction with row lock; if order is already `SUCCESS`, returns existing order/enrollment (`alreadyProcessed: true`) without duplicating enrollment, receipt, or coupon usage. Refuses to finalize `REFUNDED`/`CANCELLED` (`409`, webhook returns `handled: false`). Webhook finalization re-checks provider, provider order ID, amount and currency under the lock; concurrent admin/status changes → `handled: false`. Coupon usage is incremented only when `couponDiscountPaise > 0` and the coupon is still usable; paid orders still finalize at the captured amount (warning logged) while zero-amount orders fail closed.
   - Failure → marks order `FAILED` only while status is not `SUCCESS` (and not `REFUNDED`/`CANCELLED`); a late failure webhook never regresses a successful order.
   - Concurrent duplicate/late events are settled by conditional updates and the finalize row lock; webhook responses may be retried safely.
 - **Responses:** invalid/missing signature or stale Cashfree timestamp → `401`; unsupported provider → `404`; malformed JSON → `400`; oversized body → `413`. Authenticated events return `200` with either `data: { handled: true, status: "SUCCESS" | "FAILED", orderNumber, alreadyProcessed? }` or `data: { handled: false, reason }` so ignored/mismatched events are acknowledged without retries.
+
+## Operational and business safeguards
+
+- **Edge rate limiting/WAF:** the app does not rate-limit `POST /purchase`, `/verify`, or public webhook endpoints; put them behind CDN/reverse-proxy rate limits and WAF rules in production.
+- **Coupon `maxUses` semantics:** coupon validity and `usedCount < maxUses` are checked at purchase time, while `usedCount` increments atomically during finalization (immediately for zero-amount orders, on signed webhook/manual finalization for paid orders). Multiple concurrent or abandoned `PENDING` discounted orders can therefore pass the check before `usedCount` reaches the cap, so a paid coupon can be redeemed slightly above `maxUses`. Paid orders still finalize at the captured amount (warning logged) instead of stranding payment. If hard quota enforcement is required, add coupon reservations/expiry or manually disable the coupon once the cap is reached.
+- **Refunds/chargebacks:** marking an order `REFUNDED`/`CANCELLED` only blocks finalization and changes order status; it does not automatically expire or cancel an already `ACTIVE` enrollment. Revoke access through `PATCH`/`DELETE /api/v1/admin/enrollments/:enrollmentId` per your refund policy.
+- **Provider order ID uniqueness:** duplicate `providerOrderId` values are rejected by admin create/update/verify checks, and webhook lookups fail closed (`handled: false`) if duplicate rows are found in legacy data. The database index is non-unique; add a unique partial index if you want a database-level guarantee.
+- **Cashfree return URL:** `CASHFREE_RETURN_URL` is server-configured and never accepted from clients; in production it must be HTTPS, credential-free, and at most 250 characters, otherwise Cashfree checkout initialization returns a failed order (`502`) with a configuration error.

@@ -25,6 +25,7 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "bun run --watch src/server.ts",
     "build": "bun build src/server.ts --compile --target=bun --outfile=build/gurukulcc",
+    "build:aot": "bun build src/server.ts --compile --aot --target=bun --outfile=build/gurukulcc",
     "start": "bun run src/server.ts",
     "start:prod": "./build/gurukulcc",
     "dev:auth": "bun run --watch src/x/auth/authServer.ts",

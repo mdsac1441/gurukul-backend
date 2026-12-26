@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import {
   DBClient,
   paymentOrders,
@@ -27,6 +27,24 @@ export default class PaymentAdminRepository {
   ) {
     const conditions = [eq(paymentOrders.orderNumber, orderNumber)];
     if (!includeDeleted) conditions.push(isNull(paymentOrders.deletedAt));
+    const [order] = await DBClient.select()
+      .from(paymentOrders)
+      .where(and(...conditions))
+      .limit(1);
+    return order ?? null;
+  }
+
+  static async findPaymentOrderByProviderOrderId(
+    providerOrderId: string,
+    excludeOrderId?: string
+  ) {
+    const conditions = [
+      eq(paymentOrders.providerOrderId, providerOrderId),
+      isNull(paymentOrders.deletedAt),
+    ];
+    if (excludeOrderId) {
+      conditions.push(ne(paymentOrders.id, excludeOrderId));
+    }
     const [order] = await DBClient.select()
       .from(paymentOrders)
       .where(and(...conditions))
