@@ -8,6 +8,7 @@ export * from './auth';
 export * from './course';
 export * from './payment';
 export * from './test';
+export * from './live';
 
 
 const DATABASE_URL = process.env.DATABASE_URL!
