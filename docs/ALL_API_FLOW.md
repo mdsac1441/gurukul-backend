@@ -245,9 +245,9 @@ All user auth endpoints are under `/api/v1/auth`.
 ```text
 1. POST /api/v1/auth/reset
    Body: { email }
-   Result: always the same generic message:
-           "If an account exists with this email, a password reset OTP has been sent."
-   Effect: if account exists, PASSWORD_RESET OTP is emailed. No email enumeration.
+   Result: success message "Password reset OTP sent successfully to your email" if account exists;
+           otherwise { success:false, code:500, msg:"No account found with this email" }.
+   Effect: checks DB for an active account first; sends PASSWORD_RESET OTP only if it exists.
 
 2. POST /api/v1/auth/verify/reset
    Body: { email, otp, newPassword, confirmPassword }
@@ -327,7 +327,7 @@ Effect: verifies old password, verifies new password format, rejects same-as-old
 | `POST /api/v1/auth/signup/email` | Public | `{ email, password, consent: boolean, referralCode? }` | Validates email/password; creates auth + user records with random nickname and unique referral code; if `referralCode` is provided (case-insensitive) it must match an active user's referral code and creates a referral record for that referrer; sends EMAIL_VERIFICATION OTP. If email exists but unverified, resends verification OTP instead. If verified exists, rejects "Email already in use". | HTTP 200 success with `data { otpRequired, email, expiresIn }`. Next: call `POST /api/v1/auth/verify/email` with the OTP. Errors are normally HTTP 200 `{ success:false, code:500, msg }` (e.g. `"Invalid referral code"`). |
 | `POST /api/v1/auth/login/email` | Public | `{ email, password, recaptcha? }` | Checks optional reCAPTCHA, email/password. Verified account: updates `lastLoginAt`, creates active session and tokens. Unverified account: sends LOGIN OTP. | Verified: `data { otpRequired:false, email, cookies:{ accessToken, refreshToken, csrfToken, sessionId } }`. Unverified: `data { otpRequired:true, email, expiresIn }`, no tokens. Next verified: call protected APIs; next unverified: `verify/email`. |
 | `POST /api/v1/auth/verify/email` | Public | `{ email, otp }` (6 digits) | Accepts EMAIL_VERIFICATION or LOGIN OTP; verifies OTP; marks email verified; sets `emailVerifiedAt` (if unset) and `lastLoginAt`; invalidates LOGIN OTP; creates a new active session and tokens. | HTTP 200 success, `data.cookies { accessToken, refreshToken, csrfToken, sessionId }`. This is a full login. Next: `GET /api/v1/user/profile/me` or any protected API. |
-| `POST /api/v1/auth/reset` | Public | `{ email }` | Sends PASSWORD_RESET OTP if account exists. Always returns the same generic message to prevent email enumeration. | `{ success:true, code:200, msg:"If an account exists with this email, a password reset OTP has been sent." }`. Next: `POST /api/v1/auth/verify/reset`. |
+| `POST /api/v1/auth/reset` | Public | `{ email }` | Checks that an active account exists for the email before sending a PASSWORD_RESET OTP. | Existing account: `{ success:true, code:200, msg:"Password reset OTP sent successfully to your email" }`. Missing account: HTTP 200 `{ success:false, code:500, msg:"No account found with this email" }` with no OTP sent. Next: `POST /api/v1/auth/verify/reset`. |
 | `POST /api/v1/auth/verify/reset` | Public | `{ email, otp, newPassword, confirmPassword }` | Validates new password format and match, verifies PASSWORD_RESET OTP, updates password hash, invalidates login/verification OTPs. | Success message "Password reset successfully! Please login with your new password". Password mismatch returns HTTP 200 `{ success:false, code:200, msg:"Passwords do not match" }`. Next: login with new password. |
 | `POST /api/v1/auth/resend` | Public | Union: `{ type:"EmailVerification"|"Login"|"PasswordReset", email }` or `{ type:"PhoneVerification", phone }` | Resends the requested OTP for an existing user. Enforces cooldown. Phone type is not implemented. | HTTP 200 `{ success:true, code:200, msg }` (no `data` wrapper from handler). EmailVerification when already verified returns msg "Email is already verified". Phone returns `success:false, code:500` HTTP 200 with "Phone OTP service is not configured yet". |
 | `POST /api/v1/auth/change-password` | User access Bearer | `{ oldPassword, newPassword, confirmPassword }` | Validates new password policy + confirmation match; checks old password; rejects new password equal to old; updates password hash. | `{ success:true, code:200, msg:"Password changed successfully" }`. Existing session is not cleared by this service call. |
@@ -1300,7 +1300,7 @@ Note: DELETE /api/v1/admin/payment-orders/:orderId only soft-deletes the order, 
 
 ```text
 1. POST /api/v1/auth/reset { email }
-   └─ generic message; reset OTP sent if account exists
+   └─ verifies email exists in DB; sends reset OTP on success, error if not found
 2. POST /api/v1/auth/verify/reset { email, otp, newPassword, confirmPassword }
    └─ success message; password updated
 3. POST /api/v1/auth/login/email { email, password: newPassword }
