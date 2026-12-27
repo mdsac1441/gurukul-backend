@@ -443,7 +443,7 @@ Only `PUBLISHED` courses appear in the user catalog and can be purchased. `ARCHI
 - **Subject (`POST /api/v1/admin/courses/:courseId/subjects`)**: required `title`; optional `slug` (auto-generated, unique per course), `facultyId` (existing faculty), `description`, `iconUrl`, `colorHex`, `displayOrder`.
 - **Chapter (`POST /api/v1/admin/subjects/:subjectId/chapters`)**: required `chapterNumber` (integer >= 1, unique per subject), `title`; optional `description`, `category` (default `"Core"`), `isLocked`, `isFreePreview`, `displayOrder`.
 - **Lecture (`POST /api/v1/admin/chapters/:chapterId/lectures`)**: required `lectureNumber` (unique per chapter), `title`, `videoUrl`; optional `description`, `lessonType` (`VIDEO` default, `LIVE`, `RECORDED`), `thumbnailUrl`, `durationSec`, `facultyId` (defaults to subject faculty), slide PDF fields, `isFreePreview`, `publishedAt`, `displayOrder`.
-- **Material (`POST /api/v1/admin/courses/:courseId/materials`)**: required `title`, `category`, `fileUrl`; `scope`: `BATCH`, `SUBJECT`, `CHAPTER` (default, forced for `category: "DPP"` when omitted), `LESSON`. Hierarchy rules: `SUBJECT` needs `subjectId`; `CHAPTER` needs `sectionId` (chapter id); `LESSON` needs `lessonId` (lecture id). Optional `pageCount`, `fileSizeBytes`, `isFreePreview`, `displayOrder`.
+- **Material (`POST /api/v1/admin/courses/:courseId/materials`)**: required `title`, `category`, `fileUrl`; `scope`: `BATCH`, `SUBJECT`, `CHAPTER` (default, forced for `category: "DPP"` when omitted), `LESSON`. Hierarchy rules: `SUBJECT` needs `subjectId`; `CHAPTER` needs `sectionId` (chapter id); `LESSON` needs `lessonId` (lecture id). `BATCH` requires no hierarchy, but submitted hierarchy IDs are validated and preserved. Optional `pageCount`, `fileSizeBytes`, `isFreePreview`, `displayOrder`.
 - **Faculty (`POST /api/v1/admin/faculties`)**: required `name`; optional `title`, `bio`, `avatarUrl`, `qualification`, `experienceYears`, `subjects`.
 - **Faculty assignment (`POST /api/v1/admin/courses/:courseId/faculties`)**: `{ facultyId, role?, displayOrder? }`; same faculty cannot be actively assigned twice (`409`).
 - **Timetable (`POST /api/v1/admin/courses/:courseId/timetable`)**: required `title`, `startTime`, `endTime`; optional `dayOfWeek`, `sessionDate`, `sessionType` (default `"LIVE"`), `meetingUrl`, `subjectId` (must belong to course), `facultyId`, `displayOrder`.
@@ -1153,8 +1153,9 @@ All routes below require `test:manage`.
 
 5. Learning resources:
    POST /api/v1/admin/courses/:courseId/materials
-   (scope BATCH → no hierarchy; SUBJECT → subjectId;
-    CHAPTER → sectionId=chapterId; LESSON → lessonId=lectureId)
+   (scope BATCH → hierarchy optional (submitted IDs preserved);
+    SUBJECT → subjectId; CHAPTER → sectionId=chapterId;
+    LESSON → lessonId=lectureId)
 
 6. Optional scheduling/social proof:
    POST /api/v1/admin/courses/:courseId/faculties { facultyId, role? }
