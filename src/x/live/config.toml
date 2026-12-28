@@ -1,0 +1,7 @@
+[service]
+enabled = false
+port = 5008
+host = "localhost"
+
+[database]
+shared = false  # Set to true if using monolith DB

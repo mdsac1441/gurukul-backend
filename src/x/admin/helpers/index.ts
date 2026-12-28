@@ -31,6 +31,7 @@ export const ADMIN_PERMISSIONS = [
   "enrollment:manage",
   "payment:manage",
   "test:manage",
+  "live:manage",
 ] as const;
 
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
@@ -52,6 +53,7 @@ const CONTENT_PERMISSIONS: AdminPermission[] = [
   "batch:manage",
   "pricing:manage",
   "test:manage",
+  "live:manage",
 ];
 
 const ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<AdminPermission>> = {

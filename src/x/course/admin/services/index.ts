@@ -864,11 +864,8 @@ const resolveMaterialHierarchy = async (
     input.scope ??
     (category === "DPP" ? "CHAPTER" : existing?.scope ?? "CHAPTER");
 
-  if (scope === "BATCH") {
-    subjectId = null;
-    sectionId = null;
-    lessonId = null;
-  }
+  // BATCH scope does not require hierarchy IDs, but any submitted hierarchy
+  // IDs are validated above and preserved instead of being discarded.
   if (scope === "SUBJECT" && !subjectId) {
     throw new AppHttpError(400, "subjectId is required for SUBJECT materials");
   }

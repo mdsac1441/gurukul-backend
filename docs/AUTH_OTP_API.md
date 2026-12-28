@@ -61,7 +61,10 @@ login OTP is emailed; complete it with `/verify/email`.
 { "email": "user@example.com" }
 ```
 
-Sends a password reset OTP if the account exists (response is generic to avoid email enumeration).
+Checks that an active account exists for the email before sending a password reset OTP. If no
+account exists, returns `{ success: false, code: 500, msg: "No account found with this email" }`
+and no OTP is sent. If the account exists, sends the OTP and returns
+`{ success: true, code: 200, msg: "Password reset OTP sent successfully to your email" }`.
 
 ## Reset password
 

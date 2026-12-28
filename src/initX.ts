@@ -5,6 +5,7 @@ import xCourseAdapter from './x/course/adapter'
 import xPaymentAdapter from './x/payment/adapter'
 import xTestAdapter from './x/test/adapter'
 import xAdminAdapter from './x/admin/adapter'
+import xLiveAdapter from './x/live/adapter'
 
 
 const initX = new Elysia({ prefix: 'api/v1' })
@@ -31,5 +32,6 @@ const initX = new Elysia({ prefix: 'api/v1' })
     .use(xPaymentAdapter)
     .use(xTestAdapter)
     .use(xAdminAdapter)
+    .use(xLiveAdapter)
 
 export default initX

@@ -157,7 +157,7 @@ sequenceDiagram
 7. **Create study materials / DPPs** — `POST /api/v1/admin/courses/:courseId/materials`
 
    Requires `material:manage`. Required: `title`, `category`, `fileUrl`. `scope` is `BATCH`, `SUBJECT`, `CHAPTER` (default, and forced for `category: "DPP"` when scope omitted) or `LESSON`:
-   - `BATCH`: no hierarchy ID required.
+   - `BATCH`: no hierarchy ID required; optional hierarchy IDs are validated and preserved if submitted.
    - `SUBJECT`: requires `subjectId` belonging to the course.
    - `CHAPTER`: requires `sectionId` (chapter ID) belonging to the course; use this for chapter DPPs/PDFs.
    - `LESSON`: requires `lessonId` (lecture ID) belonging to the course; hierarchy is resolved from the lecture.

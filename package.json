@@ -22,7 +22,7 @@
   },
   "scripts": {
     "migrate:mono:2:micro": "bun run scripts/migrate.mono.to.micro.ts",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "bun test",
     "dev": "bun run --watch src/server.ts",
     "build": "bun build src/server.ts --compile --target=bun --outfile=build/gurukulcc",
     "build:aot": "bun build src/server.ts --compile --aot --target=bun --outfile=build/gurukulcc",
