@@ -31,7 +31,8 @@
     "dev:auth": "bun run --watch src/x/auth/authServer.ts",
     "start:auth": "bun run src/x/auth/authServer.ts",
     "docker:auth": "docker build -f src/x/auth/Dockerfile -t auth-service .",
-    "seed": "bun run src/databases/postgres/seeds/index.ts"
+    "seed": "bun run src/databases/postgres/seeds/index.ts",
+    "seed:auth": "bun run src/databases/postgres/seeds/auth/index.ts"
   },
   "dependencies": {
     "@elysiajs/bearer": "^1.3.0",

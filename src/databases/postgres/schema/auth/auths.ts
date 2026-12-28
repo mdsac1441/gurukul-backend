@@ -1,10 +1,12 @@
 import { boolean, pgTable, uuid, varchar, timestamp, index, jsonb } from "drizzle-orm/pg-core"
 import timestamps from "../common"
+import { roleEnum } from "./enum"
 
 export const auths = pgTable("auths", {
   id: uuid().primaryKey().defaultRandom(),
   email: varchar("email").unique().notNull(),
   phone: varchar("phone"),
+  role: roleEnum("role").default('USER').notNull(),
 
   isEmailVerified: boolean("is_email_verified").default(false),
   isPhoneVerified: boolean("is_phone_verified").default(false),
@@ -26,7 +28,8 @@ export const auths = pgTable("auths", {
 }, (table) => [
   index("auths_email_idx").on(table.email),
   index("auths_phone_idx").on(table.phone),
-  index("auth_idx").on(table.id)
+  index("auth_idx").on(table.id),
+  index("users_role_idx").on(table.role),
 ])
 
 

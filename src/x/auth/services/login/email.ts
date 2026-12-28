@@ -1,6 +1,4 @@
-import { eq } from "drizzle-orm";
 import { verifyPassword } from "../../../../libs"
-import { auths as authsTable, DBClient } from "../../../../databases/postgres/schema";
 import { verifyRecaptcha, sendEmailOTP, returnAuthTokens } from "../../helpers";
 import AuthRepository from "../../repositories";
 import { LoginWithEmail } from "../../types/login/email";
@@ -47,7 +45,7 @@ export const loginWithEmailService = async (
     });
 
     return {
-      message: "Password verified. An OTP has been sent to your email to complete login.",
+      message: "Email not verified. An OTP has been sent to your email to complete login.",
       cookies: undefined,
     };
   }
