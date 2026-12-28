@@ -6,7 +6,7 @@ import { authMiddleware } from "../../../../middlewares/authMiddleware";
 export const me = new Elysia()
     .use(profileMeModelType)
     .use(authMiddleware)
-    .get('/me', async ({set, user }) => {
+    .get('/me', async ({ set, user }) => {
         try {
 
             const userData = await profileMeService(user as string);

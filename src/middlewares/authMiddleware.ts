@@ -21,7 +21,7 @@ export const authMiddleware = (app: Elysia) =>
           set.status = 401;
           throw new Error("Invalid access token");
         }
-        const authId = payload.sub as any as { id: string };
+        const authId = payload.sub as any as { id: string, role: string };
         if (!authId.id) {
           set.status = 403;
           throw new Error('Token missing user identifier');
@@ -36,6 +36,7 @@ export const authMiddleware = (app: Elysia) =>
         return {
           authType: "jwt" as const,
           user: authId.id,
+          role: authId.role,
           sessionId,
           tokenType: "access" as const,
         };

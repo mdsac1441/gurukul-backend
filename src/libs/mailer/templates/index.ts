@@ -285,7 +285,7 @@ const generatePlainTextEmail = (
 
     case "LoginOTP":
     case "OTPTokenVerification":
-      intro = `We received a request to log in to your ${MFX_SITE_NAME} account. Use this code to complete your login.`;
+      intro = `We received a request to log in to your ${MFX_SITE_NAME} account but you email is not verified so use this code to complete your email verification.`;
       footerNote =
         "If you didn't try to log in, please change your password immediately.";
       break;

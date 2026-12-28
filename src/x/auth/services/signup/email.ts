@@ -20,19 +20,7 @@ export const signupWithEmailService = async (userData: SignupWithEmail) => {
 
     const auth = await AuthRepository.readOneByEmail(email);
     if (auth && auth.email) {
-        if (!auth.isEmailVerified && process.env.MFX_VERIFY_EMAIL_STATUS === "true") {
-            await sendEmailOTP({
-                authId: auth.id,
-                email: auth.email,
-                purpose: "EMAIL_VERIFICATION",
-            });
-
-            return {
-                message: "You are already registered but your email is not verified. A new OTP has been sent to your email.",
-                cookies: undefined
-            };
-        }
-        throw new Error("Email already in use");
+        throw new Error("Email already registered, go to login.");
     }
 
     /// Validate referral code before creating any auth/user record
