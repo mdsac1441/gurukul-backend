@@ -1,6 +1,6 @@
 import { eq, and } from "drizzle-orm"
 import { auths, DBClient, users } from "../../schema"
-import { hashPassword } from "../../../../libs"
+import { generateReferralCode, hashPassword } from "../../../../libs"
 
 import UserRepository from "../../../../x/user/repositories"
 
@@ -47,6 +47,7 @@ export const super_admin = async () => {
 
     await UserRepository.create({
         authId: newSuperAdminAuth.id,
+        referralCode: generateReferralCode(newSuperAdminAuth.id),
         nickName: 'gurukulcc',
         marketingConsent: true,
         acceptedTermsAt: new Date(),
