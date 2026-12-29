@@ -47,6 +47,7 @@ export const loginWithEmailService = async (
     return {
       message: "Email not verified. An OTP has been sent to your email to complete login.",
       cookies: undefined,
+      isEmailVerified: false
     };
   }
 

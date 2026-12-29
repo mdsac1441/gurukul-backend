@@ -10,6 +10,7 @@ const loginWithEmailSchemaRequest = t.Object({
 })
 
 const loginWithEmailSchemaResponse = t.Object({
+    isEmailVerified: t.Optional(t.Boolean()),
     cookies: t.Optional(
         t.Object({
             accessToken: t.Optional(t.String()),

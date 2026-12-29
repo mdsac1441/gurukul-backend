@@ -18,7 +18,7 @@ export const withEmail = new Elysia()
         code: 200,
         msg: data.message,
         data: {
-          ...(data.cookies ? { cookies: data.cookies } : {}),
+          ...(data.cookies ? { cookies: data.cookies } : { isEmailVerified: data.isEmailVerified }),
         }
       }
     } catch (error) {
