@@ -34,7 +34,7 @@ const resolveAdminRole = (role: string | null): AdminRole | null => {
 };
 
 const assertActiveAdminRecord = (record: AdminAuthRecord) => {
-  const role = resolveAdminRole(record.user.adminRole);
+  const role = resolveAdminRole(record.auth.role);
   if (!role) {
     throw new AppHttpError(403, "Admin access required");
   }
@@ -45,7 +45,7 @@ const assertActiveAdminRecord = (record: AdminAuthRecord) => {
 };
 
 const formatAdminProfile = (record: AdminAuthRecord) => {
-  const role = resolveAdminRole(record.user.adminRole);
+  const role = resolveAdminRole(record.auth.role);
   if (!role) {
     throw new AppHttpError(403, "Admin access required");
   }
@@ -59,7 +59,7 @@ const formatAdminProfile = (record: AdminAuthRecord) => {
 };
 
 const issueAdminAuthResponse = async (record: AdminAuthRecord) => {
-  const role = resolveAdminRole(record.user.adminRole);
+  const role = resolveAdminRole(record.auth.role);
   if (!role) {
     throw new AppHttpError(403, "Admin access required");
   }

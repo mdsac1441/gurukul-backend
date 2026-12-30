@@ -350,7 +350,7 @@ All admin auth routes are under `/api/v1/admin/auth`.
    Result: data { admin:{ userId, authId, email, role, permissions[] },
                   accessToken, refreshToken, tokenType:"Bearer",
                   accessExpiresIn, refreshExpiresIn }
-   Effect: env admin is checked first; otherwise DB auth+user must exist with adminRole ADMIN/SUPER_ADMIN,
+   Effect: env admin is checked first; otherwise DB auth+user must exist with auths.role ADMIN/SUPER_ADMIN,
            active user status, valid password, and (if MFX_VERIFY_EMAIL_STATUS=true) verified email.
 
 2. Send Authorization: Bearer <admin accessToken> on every /api/v1/admin/* business route.
@@ -371,7 +371,7 @@ All admin auth routes are under `/api/v1/admin/auth`.
 
 | Method & full path | Auth | Request | What it does | Result / next step |
 | --- | --- | --- | --- | --- |
-| `POST /api/v1/admin/auth/login` | Public | `{ email, password }` | Authenticates env admin (`ADMIN_EMAIL`/`ADMIN_PASSWORD`, treated as `SUPER_ADMIN`) or DB admin (`users.admin_role` = `ADMIN`/`SUPER_ADMIN`, active status). | `200 data { admin:{ userId, authId, email, role, permissions }, accessToken, refreshToken, tokenType:"Bearer", accessExpiresIn, refreshExpiresIn }`. Next: use accessToken on admin routes. Wrong credentials `401`, non-admin/inactive `403`. |
+| `POST /api/v1/admin/auth/login` | Public | `{ email, password }` | Authenticates env admin (`ADMIN_EMAIL`/`ADMIN_PASSWORD`, treated as `SUPER_ADMIN`) or DB admin (`auths.role` = `ADMIN`/`SUPER_ADMIN`, active status). | `200 data { admin:{ userId, authId, email, role, permissions }, accessToken, refreshToken, tokenType:"Bearer", accessExpiresIn, refreshExpiresIn }`. Next: use accessToken on admin routes. Wrong credentials `401`, non-admin/inactive `403`. |
 | `POST /api/v1/admin/auth/refresh` | Admin refresh Bearer | No body; Bearer is the admin refresh token. | Verifies signed refresh token, re-checks env admin config or DB admin active role, then issues a full new pair. | `200 data { admin, accessToken, refreshToken, tokenType, accessExpiresIn, refreshExpiresIn }`. Next: replace stored admin tokens. Does not use Redis single-session invalidation. |
 | `GET /api/v1/admin/auth/me` | Admin access Bearer | None. | Re-validates admin token + current env/DB admin account and returns profile. | `200 data { userId, authId, email, role, permissions[] }`. Use to gate UI or verify permissions. |
 | `POST /api/v1/admin/auth/change-password` | Admin access Bearer | `{ currentPassword, newPassword }` | DB admin only. Checks current password, password policy, and that new password differs from old; hashes and saves new password. Env admin returns `400` ("update ADMIN_PASSWORD in .env"). | `200 data { authId, passwordChangedAt }`. Existing admin JWTs are not stored in Redis, but DB admin middleware re-checks account active/role each request. |

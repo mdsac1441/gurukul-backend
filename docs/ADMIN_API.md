@@ -2,7 +2,7 @@
 
 Base path: `/api/v1/admin`
 
-Admin authentication is separate from mobile user auth. Obtain admin-scoped tokens from `POST /api/v1/admin/auth/login` and send the admin access token as `Authorization: Bearer <adminAccessToken>` on admin routes. Regular user JWTs are rejected on admin routes, and admin tokens are rejected on normal user protected routes. Admin login/refresh/routes require an active user whose `users.admin_role` is `ADMIN` or `SUPER_ADMIN`. Responses use the standard envelope:
+Admin authentication is separate from mobile user auth. Obtain admin-scoped tokens from `POST /api/v1/admin/auth/login` and send the admin access token as `Authorization: Bearer <adminAccessToken>` on admin routes. Regular user JWTs are rejected on admin routes, and admin tokens are rejected on normal user protected routes. Admin login/refresh/routes require an active user whose `auths.role` is `ADMIN` or `SUPER_ADMIN`. Responses use the standard envelope:
 
 ```json
 {
@@ -34,7 +34,7 @@ Errors use the same envelope without `data`:
 Admin login supports two modes:
 
 1. **Environment admin (default/dev):** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` (defaults are in `.env.example`: `admin@example.com` / `Admin@1234`). This works without a database admin account and is always `SUPER_ADMIN`.
-2. **Database admin:** an existing active account with `users.admin_role` set to `ADMIN` or `SUPER_ADMIN`.
+2. **Database admin:** an existing active account with `auths.role` set to `ADMIN` or `SUPER_ADMIN`.
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
@@ -111,24 +111,24 @@ The new password must be at least 8 characters and include uppercase, lowercase,
 
 ### Roles
 
-`users.admin_role` is an enum with values `USER` (default), `ADMIN`, `SUPER_ADMIN`.
+`auths.role` is an enum with values `USER` (default), `TEACHER`, `ADMIN`, `SUPER_ADMIN`.
 
 | Role | Permissions |
 | --- | --- |
 | `USER` | No admin access (`403`) |
+| `TEACHER` | No admin access (`403`) |
 | `ADMIN` | `course:manage`, `faculty:manage`, `timetable:manage`, `material:manage`, `batch:manage`, `pricing:manage`, `test:manage` |
 | `SUPER_ADMIN` | All permissions, including `enrollment:manage`, `payment:manage` and `test:manage` |
 
 Environment credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD` are checked first. For database-backed admins, the account `status` must be `ACTIVE`, and the admin must have an existing `auths` record with a password (sign up normally or insert one, then promote the user). Promote an existing account directly in Postgres, for example:
 
 ```sql
-UPDATE users u
-SET admin_role = 'SUPER_ADMIN'
-FROM auths a
-WHERE u.auth_id = a.id AND a.email = 'admin@example.com';
+UPDATE auths
+SET role = 'SUPER_ADMIN'
+WHERE email = 'admin@example.com';
 ```
 
-After promotion, log in through `POST /api/v1/admin/auth/login`. Changing `admin_role` is reflected on the next admin token verification/refresh; demoted or suspended admins lose access. Admin JWT expiry can be configured with `ADMIN_JWT_EXPIRY` and `ADMIN_JWT_REFRESH_EXPIRY` (defaults to `JWT_EXPIRY` / `JWT_REFRESH_EXPIRY`).
+After promotion, log in through `POST /api/v1/admin/auth/login`. Changing `role` is reflected on the next admin token verification/refresh; demoted or suspended admins lose access. Admin JWT expiry can be configured with `ADMIN_JWT_EXPIRY` and `ADMIN_JWT_REFRESH_EXPIRY` (defaults to `JWT_EXPIRY` / `JWT_REFRESH_EXPIRY`).
 
 ### Permission to resource mapping
 

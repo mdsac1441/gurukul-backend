@@ -21,7 +21,18 @@ export const super_admin = async () => {
         return
     }
     if (existingSuperAdmin) {
-        /// Check if that user already has Super Admin role
+        if (existingSuperAdmin.role !== "SUPER_ADMIN") {
+            await DBClient.update(auths)
+                .set({
+                    role: "SUPER_ADMIN",
+                    updatedAt: new Date(),
+                })
+                .where(eq(auths.id, existingSuperAdmin.id));
+            console.log("Super Admin role updated for existing auth");
+        } else {
+            console.log("Super Admin already exists with role");
+        }
+
         const [existingUser] = await DBClient
             .select()
             .from(users)
@@ -29,12 +40,20 @@ export const super_admin = async () => {
             .limit(1);
 
         if (existingUser) {
-
-            if (existingSuperAdmin.role.includes('SUPER_ADMIN')) {
-                console.log(" Super Admin already exists with role");
-                return;
-            }
+            console.log("Super Admin User already exists");
+            return;
         }
+
+        await UserRepository.create({
+            authId: existingSuperAdmin.id,
+            referralCode: generateReferralCode(existingSuperAdmin.id),
+            nickName: 'gurukulcc',
+            marketingConsent: true,
+            acceptedTermsAt: new Date(),
+            acceptedPrivacyAt: new Date()
+        })
+        console.log("Super Admin User created for existing auth");
+        return;
     }
     const [newSuperAdminAuth] = await DBClient.insert(auths).values({
         email: superAdminEmail,

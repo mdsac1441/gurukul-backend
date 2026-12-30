@@ -1,7 +1,7 @@
 import { Elysia } from "elysia";
 import bearer from "@elysiajs/bearer";
 import { and, eq, isNull } from "drizzle-orm";
-import { DBClient, users } from "../../databases/postgres/schema";
+import { auths, DBClient, users } from "../../databases/postgres/schema";
 import { AppHttpError, permissionsForRole, type AdminContext } from "./helpers";
 import { verifyAdminAccessToken } from "./auth/tokens";
 import {
@@ -38,27 +38,29 @@ export const adminMiddleware = (app: Elysia) =>
     const [row] = await DBClient.select({
       id: users.id,
       authId: users.authId,
-      adminRole: users.adminRole,
+      role: auths.role,
       status: users.status,
     })
       .from(users)
+      .innerJoin(auths, eq(auths.id, users.authId))
       .where(
         and(
           eq(users.id, payload.userId),
           eq(users.authId, payload.authId),
-          isNull(users.deletedAt)
+          isNull(users.deletedAt),
+          isNull(auths.deletedAt)
         )
       )
       .limit(1);
 
-    if (!row || row.adminRole === "USER") {
+    if (!row || (row.role !== "ADMIN" && row.role !== "SUPER_ADMIN")) {
       throw new AppHttpError(403, "Admin access required");
     }
     if (row.status && row.status !== "ACTIVE") {
       throw new AppHttpError(403, "Admin account is not active");
     }
 
-    const role = row.adminRole === "SUPER_ADMIN" ? "SUPER_ADMIN" : "ADMIN";
+    const role = row.role;
     return {
       admin: {
         userId: row.id,
