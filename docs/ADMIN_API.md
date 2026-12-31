@@ -107,7 +107,7 @@ Response `data`:
 
 The new password must be at least 8 characters and include uppercase, lowercase, number and symbol. Returns `{ "authId": "uuid", "passwordChangedAt": "ISO date" }`. This endpoint applies to database-backed admins; for the environment admin, update `ADMIN_PASSWORD` in `.env` instead.
 
-## Image Uploads (Cloudflare R2)
+## Image Uploads (Cloudflare R2 with Database Fallback)
 
 Course banners, thumbnails, faculty avatars, subject icons and other images are uploaded to Cloudflare R2 using Bun's native `S3Client` (no AWS SDK). Configure these environment variables:
 
@@ -122,6 +122,16 @@ R2_ENDPOINT=
 R2_PUBLIC_URL=
 # Optional max image size in MB (defaults to 10)
 R2_MAX_IMAGE_MB=10
+# Optional public base URL for database-fallback image URLs
+PUBLIC_BASE_URL=
+```
+
+**Database fallback:** when `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_ENDPOINT` are all empty, uploads are saved to the `stored_images` table in Postgres instead of failing. The response `url` then points to the public `GET /api/v1/uploads/images/:imageId` endpoint. `PUBLIC_BASE_URL` controls the scheme/host of that URL; when empty, the request host (or `x-forwarded-proto` / `x-forwarded-host`) is used. If only some R2 fields are set, the upload fails with `503` so partial configuration is caught early.
+
+Run the database migration before enabling the fallback:
+
+```bash
+psql "$DATABASE_URL" -f drizzle/20261231174000_stored_images/migration.sql
 ```
 
 `POST /api/v1/admin/uploads/image` (Admin access token required)
@@ -140,11 +150,14 @@ Response `data`:
   "key": "banners/2026/12/uuid.png",
   "url": "https://cdn.example.com/banners/2026/12/uuid.png",
   "contentType": "image/png",
-  "size": 12345
+  "size": 12345,
+  "storage": "r2"
 }
 ```
 
-Use the returned `url` in course `bannerUrl` / `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. Uploaded files are streamed to R2 in parts using Bun's `S3File.writer()`.
+With database fallback, `storage` is `"database"` and `url` looks like `https://api.example.com/api/v1/uploads/images/<image-uuid>`.
+
+Use the returned `url` in course `bannerUrl` / `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. R2 uploads are streamed in parts using Bun's `S3File.writer()`; database fallback stores the validated image bytes in `stored_images` and serves them publicly with the original `Content-Type`.
 
 ## Authorization and Permissions
 

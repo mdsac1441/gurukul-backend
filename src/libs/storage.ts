@@ -98,7 +98,16 @@ const readEnv = (key: string): string => {
   return typeof value === "string" ? value.trim() : "";
 };
 
-interface R2StorageConfig {
+interface R2Settings {
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket: string;
+  accountId: string;
+  configuredEndpoint: string;
+  publicUrl: string;
+}
+
+export interface R2StorageConfig {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
@@ -106,32 +115,46 @@ interface R2StorageConfig {
   publicUrl: string;
 }
 
-const getR2StorageConfig = (): R2StorageConfig => {
-  const accessKeyId =
-    readEnv("R2_ACCESS_KEY_ID") || readEnv("S3_ACCESS_KEY_ID");
-  const secretAccessKey =
-    readEnv("R2_SECRET_ACCESS_KEY") || readEnv("S3_SECRET_ACCESS_KEY");
-  const bucket = readEnv("R2_BUCKET") || readEnv("S3_BUCKET");
-  const accountId = readEnv("R2_ACCOUNT_ID");
-  const configuredEndpoint =
-    readEnv("R2_ENDPOINT") || readEnv("S3_ENDPOINT");
+const readR2Settings = (): R2Settings => ({
+  accessKeyId: readEnv("R2_ACCESS_KEY_ID") || readEnv("S3_ACCESS_KEY_ID"),
+  secretAccessKey:
+    readEnv("R2_SECRET_ACCESS_KEY") || readEnv("S3_SECRET_ACCESS_KEY"),
+  bucket: readEnv("R2_BUCKET") || readEnv("S3_BUCKET"),
+  accountId: readEnv("R2_ACCOUNT_ID"),
+  configuredEndpoint: readEnv("R2_ENDPOINT") || readEnv("S3_ENDPOINT"),
+  publicUrl: readEnv("R2_PUBLIC_URL") || readEnv("S3_PUBLIC_URL"),
+});
+
+// R2_PUBLIC_URL alone should not prevent the database fallback, because the
+// upload credentials/bucket/endpoint are the fields that enable R2 storage.
+const hasAnyR2Setting = (settings: R2Settings): boolean =>
+  Boolean(
+    settings.accessKeyId ||
+      settings.secretAccessKey ||
+      settings.bucket ||
+      settings.accountId ||
+      settings.configuredEndpoint
+  );
+
+const resolveR2StorageConfig = (): R2StorageConfig => {
+  const settings = readR2Settings();
   const endpoint =
-    configuredEndpoint ||
-    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
-  const publicUrl =
-    readEnv("R2_PUBLIC_URL") || readEnv("S3_PUBLIC_URL");
+    settings.configuredEndpoint ||
+    (settings.accountId
+      ? `https://${settings.accountId}.r2.cloudflarestorage.com`
+      : "");
 
   const missing: string[] = [];
-  if (!accessKeyId) missing.push("R2_ACCESS_KEY_ID");
-  if (!secretAccessKey) missing.push("R2_SECRET_ACCESS_KEY");
-  if (!bucket) missing.push("R2_BUCKET");
+  if (!settings.accessKeyId) missing.push("R2_ACCESS_KEY_ID");
+  if (!settings.secretAccessKey) missing.push("R2_SECRET_ACCESS_KEY");
+  if (!settings.bucket) missing.push("R2_BUCKET");
   if (!endpoint) missing.push("R2_ACCOUNT_ID or R2_ENDPOINT");
-  if (!publicUrl) missing.push("R2_PUBLIC_URL");
+  if (!settings.publicUrl) missing.push("R2_PUBLIC_URL");
 
   if (missing.length > 0) {
     throw new StorageError(
       503,
-      `R2 storage is not configured (missing: ${missing.join(", ")})`
+      `R2 storage is partially configured (missing: ${missing.join(", ")})`
     );
   }
 
@@ -142,18 +165,27 @@ const getR2StorageConfig = (): R2StorageConfig => {
   }
 
   try {
-    new URL(publicUrl);
+    new URL(settings.publicUrl);
   } catch {
     throw new StorageError(500, "R2_PUBLIC_URL must be a valid URL");
   }
 
   return {
-    accessKeyId,
-    secretAccessKey,
-    bucket,
+    accessKeyId: settings.accessKeyId,
+    secretAccessKey: settings.secretAccessKey,
+    bucket: settings.bucket,
     endpoint: endpoint.replace(/\/+$/, ""),
-    publicUrl: publicUrl.replace(/\/+$/, ""),
+    publicUrl: settings.publicUrl.replace(/\/+$/, ""),
   };
+};
+
+export type ImageStorageMode = "r2" | "database";
+
+export const getImageStorageMode = (): ImageStorageMode => {
+  const settings = readR2Settings();
+  if (!hasAnyR2Setting(settings)) return "database";
+  resolveR2StorageConfig();
+  return "r2";
 };
 
 export interface UploadImageInput {
@@ -161,17 +193,25 @@ export interface UploadImageInput {
   folder?: ImageUploadFolder;
 }
 
+export interface PreparedImage {
+  file: File | Blob;
+  folder: ImageUploadFolder;
+  contentType: ImageMimeType;
+  extension: string;
+}
+
 export interface UploadedImage {
   key: string;
   url: string;
   contentType: string;
   size: number;
+  storage: ImageStorageMode;
 }
 
-export const uploadImageToR2 = async ({
+export const prepareImageUpload = async ({
   file,
   folder = "banners",
-}: UploadImageInput): Promise<UploadedImage> => {
+}: UploadImageInput): Promise<PreparedImage> => {
   if (!(file instanceof Blob)) {
     throw new StorageError(400, "Image file is required");
   }
@@ -217,11 +257,24 @@ export const uploadImageToR2 = async ({
     );
   }
 
-  const config = getR2StorageConfig();
+  return { file, folder, contentType, extension };
+};
+
+export const buildImageKey = (
+  folder: ImageUploadFolder,
+  extension: string
+): string => {
   const now = new Date();
   const year = now.getUTCFullYear();
   const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const key = `${folder}/${year}/${month}/${crypto.randomUUID()}.${extension}`;
+  return `${folder}/${year}/${month}/${crypto.randomUUID()}.${extension}`;
+};
+
+export const uploadPreparedImageToR2 = async (
+  prepared: PreparedImage
+): Promise<UploadedImage> => {
+  const config = resolveR2StorageConfig();
+  const key = buildImageKey(prepared.folder, prepared.extension);
 
   const client = new S3Client({
     accessKeyId: config.accessKeyId,
@@ -232,13 +285,13 @@ export const uploadImageToR2 = async ({
 
   const s3File = client.file(key);
   const writer = s3File.writer({
-    type: contentType,
+    type: prepared.contentType,
     retry: 3,
     queueSize: 10,
     partSize: UPLOAD_PART_SIZE,
   });
 
-  const reader = file.stream().getReader();
+  const reader = prepared.file.stream().getReader();
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -267,7 +320,15 @@ export const uploadImageToR2 = async ({
   return {
     key,
     url: `${config.publicUrl}/${key}`,
-    contentType,
-    size: file.size,
+    contentType: prepared.contentType,
+    size: prepared.file.size,
+    storage: "r2",
   };
+};
+
+export const uploadImageToR2 = async (
+  input: UploadImageInput
+): Promise<UploadedImage> => {
+  const prepared = await prepareImageUpload(input);
+  return uploadPreparedImageToR2(prepared);
 };

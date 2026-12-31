@@ -1,7 +1,11 @@
 import { Elysia } from "elysia";
 import { AppHttpError } from "../helpers";
 import { adminMiddleware } from "../middleware";
-import { uploadImageToR2, StorageError } from "../../../libs/storage";
+import { StorageError } from "../../../libs/storage";
+import {
+  getPublicBaseUrl,
+  uploadImageService,
+} from "../../uploads/services";
 import {
   adminUploadModelType,
   type AdminImageUploadBody,
@@ -14,11 +18,15 @@ const xAdminUploadHandlers = new Elysia()
   .use(adminMiddleware)
   .post(
     "/uploads/image",
-    async ({ body, set }) => {
+    async ({ body, set, request }) => {
       const { file, folder } = body as AdminImageUploadBody;
 
       try {
-        const data = await uploadImageToR2({ file, folder });
+        const data = await uploadImageService({
+          file,
+          folder,
+          baseUrl: getPublicBaseUrl(request),
+        });
         set.status = 201;
         return {
           success: true,
@@ -37,9 +45,9 @@ const xAdminUploadHandlers = new Elysia()
       body: "admin.upload.image",
       detail: {
         tags: [tag],
-        summary: "Upload an image to Cloudflare R2",
+        summary: "Upload an image to R2 or database fallback",
         description:
-          "Uploads an image using multipart/form-data to Cloudflare R2 with Bun's native S3Client (no AWS SDK). Send the returned `url` in course `bannerUrl`, `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. Requires an admin access token.",
+          "Uploads an image using multipart/form-data. When all R2 env vars are configured, the image is streamed to Cloudflare R2 using Bun's native S3Client (no AWS SDK). When R2 env vars are empty, the image is saved in `stored_images` and served from `/api/v1/uploads/images/:imageId`. Send the returned `url` in course `bannerUrl`, `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. Requires an admin access token.",
       },
     }
   );

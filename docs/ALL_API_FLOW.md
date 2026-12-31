@@ -376,9 +376,9 @@ All admin auth routes are under `/api/v1/admin/auth`.
 | `GET /api/v1/admin/auth/me` | Admin access Bearer | None. | Re-validates admin token + current env/DB admin account and returns profile. | `200 data { userId, authId, email, role, permissions[] }`. Use to gate UI or verify permissions. |
 | `POST /api/v1/admin/auth/change-password` | Admin access Bearer | `{ currentPassword, newPassword }` | DB admin only. Checks current password, password policy, and that new password differs from old; hashes and saves new password. Env admin returns `400` ("update ADMIN_PASSWORD in .env"). | `200 data { authId, passwordChangedAt }`. Existing admin JWTs are not stored in Redis, but DB admin middleware re-checks account active/role each request. |
 
-### 4.3 Image upload (Cloudflare R2)
+### 4.3 Image upload (Cloudflare R2 with database fallback)
 
-`POST /api/v1/admin/uploads/image` requires an admin access token and `multipart/form-data` with `file` (JPEG, PNG, WebP, GIF or AVIF) and optional `folder` (`banners` default, `thumbnails`, `avatars`, `icons`, `misc`). The backend streams the file to Cloudflare R2 using Bun's native `S3Client` (no AWS SDK) and returns `data { key, url, contentType, size }`. Use the returned `url` in course `bannerUrl` / `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. R2 env configuration is documented in `docs/ADMIN_API.md` and `.env.example`.
+`POST /api/v1/admin/uploads/image` requires an admin access token and `multipart/form-data` with `file` (JPEG, PNG, WebP, GIF or AVIF) and optional `folder` (`banners` default, `thumbnails`, `avatars`, `icons`, `misc`). When R2 is configured, the backend streams the file to Cloudflare R2 using Bun's native `S3Client` (no AWS SDK) and returns `data { key, url, contentType, size, storage: "r2" }`. When `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_ENDPOINT` are all empty, the image is saved in Postgres `stored_images` and served publicly from `GET /api/v1/uploads/images/:imageId`; the upload returns `storage: "database"` with that URL. Use the returned `url` in course `bannerUrl` / `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. R2 and fallback configuration is documented in `docs/ADMIN_API.md` and `.env.example`.
 
 ---
 
