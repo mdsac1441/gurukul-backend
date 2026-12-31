@@ -107,6 +107,45 @@ Response `data`:
 
 The new password must be at least 8 characters and include uppercase, lowercase, number and symbol. Returns `{ "authId": "uuid", "passwordChangedAt": "ISO date" }`. This endpoint applies to database-backed admins; for the environment admin, update `ADMIN_PASSWORD` in `.env` instead.
 
+## Image Uploads (Cloudflare R2)
+
+Course banners, thumbnails, faculty avatars, subject icons and other images are uploaded to Cloudflare R2 using Bun's native `S3Client` (no AWS SDK). Configure these environment variables:
+
+```env
+R2_ACCOUNT_ID=
+R2_BUCKET=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+# Optional override; defaults to https://<account-id>.r2.cloudflarestorage.com
+R2_ENDPOINT=
+# Public bucket base URL (custom domain or https://pub-xxxxx.r2.dev), no trailing slash
+R2_PUBLIC_URL=
+# Optional max image size in MB (defaults to 10)
+R2_MAX_IMAGE_MB=10
+```
+
+`POST /api/v1/admin/uploads/image` (Admin access token required)
+
+Send `multipart/form-data`:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | file | yes | JPEG, PNG, WebP, GIF or AVIF image up to `R2_MAX_IMAGE_MB` |
+| `folder` | string | no | `banners` (default), `thumbnails`, `avatars`, `icons` or `misc` |
+
+Response `data`:
+
+```json
+{
+  "key": "banners/2026/12/uuid.png",
+  "url": "https://cdn.example.com/banners/2026/12/uuid.png",
+  "contentType": "image/png",
+  "size": 12345
+}
+```
+
+Use the returned `url` in course `bannerUrl` / `thumbnailUrl`, faculty `avatarUrl`, subject `iconUrl`, etc. Uploaded files are streamed to R2 in parts using Bun's `S3File.writer()`.
+
 ## Authorization and Permissions
 
 ### Roles
@@ -152,6 +191,7 @@ After promotion, log in through `POST /api/v1/admin/auth/login`. Changing `role`
 | `POST` | `/auth/refresh` | Admin refresh token |
 | `GET` | `/auth/me` | Admin access token |
 | `POST` | `/auth/change-password` | Admin access token |
+| `POST` | `/uploads/image` | Admin access token |
 | `GET` | `/courses` | `course:manage` |
 | `GET` | `/courses/:courseId` | `course:manage` |
 | `POST` | `/courses` | `course:manage` |

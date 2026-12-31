@@ -5,6 +5,7 @@ import xCourseAdminHandlers from "../../course/admin/handlers";
 import xPaymentAdminHandlers from "../../payment/admin/handlers";
 import xTestAdminHandlers from "../../test/admin/handlers";
 import xAdminLiveHandlers from "../../live/admin/handlers";
+import xAdminUploadHandlers from "./uploads";
 
 const tag = "Admin";
 
@@ -19,6 +20,7 @@ const xAdminHandlers = new Elysia({
   .use(xCourseAdminHandlers)
   .use(xPaymentAdminHandlers)
   .use(xTestAdminHandlers)
-  .use(xAdminLiveHandlers);
+  .use(xAdminLiveHandlers)
+  .use(xAdminUploadHandlers);
 
 export default xAdminHandlers;

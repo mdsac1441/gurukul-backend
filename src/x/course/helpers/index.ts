@@ -150,6 +150,16 @@ export const formatRouteError = (
     };
   }
 
+  if (code === "INVALID_FILE_TYPE") {
+    const fileError = error as { message?: string };
+    set.status = 422;
+    return {
+      success: false,
+      code: 422,
+      msg: fileError?.message || "Invalid file type",
+    };
+  }
+
   if (error instanceof AppHttpError) {
     return formatErrorResponse(set, error, fallbackMessage);
   }
