@@ -24,11 +24,13 @@ import {
   createEnrollmentPurchaseService,
   getPaymentOrderStatusService,
   handlePaymentWebhookService,
+  validateCouponService,
   verifyCoursePaymentService,
 } from "../services";
 import {
   paymentModelType,
   type PurchaseCourseBody,
+  type ValidateCouponBody,
   type VerifyCoursePaymentBody,
 } from "../types";
 import { isSupportedPaymentProvider } from "../services/paymentGateway";
@@ -91,6 +93,32 @@ const readLimitedRawBody = async (
 const protectedPaymentRoutes = new Elysia()
   .use(paymentModelType)
   .use(authMiddleware)
+  .post(
+    "/coupons/validate",
+    async ({ body, user, set }) => {
+      const payload = body as ValidateCouponBody;
+      const data = await validateCouponService(user, {
+        courseId: payload.courseId,
+        couponCode: payload.couponCode,
+      });
+      set.status = 200;
+      return {
+        success: true,
+        code: 200,
+        msg: "Coupon is valid",
+        data,
+      };
+    },
+    {
+      body: "payment.coupon.validate.body",
+      detail: {
+        tags: [tag],
+        summary: "Validate a coupon for a course",
+        description:
+          "Checks whether the coupon exists, is active, applies to the selected course, has not expired or reached its usage limit, meets the minimum order amount, and returns the calculated discount and final course price. Does not mark the coupon as used.",
+      },
+    }
+  )
   .post(
     "/purchase",
     async ({ body, user, set }) => {

@@ -20,11 +20,17 @@ import {
   isSupportedPaymentProvider,
   type SupportedPaymentMethod,
 } from "./paymentGateway";
+import { resolveCouponPricing } from "./couponPricing";
 
 export interface PurchaseCourseInput {
   courseId: string;
   paymentMethod: SupportedPaymentMethod;
   couponCode?: string;
+}
+
+export interface ValidateCouponInput {
+  courseId: string;
+  couponCode: string;
 }
 
 const MAX_INT4 = 2_147_483_647;
@@ -108,67 +114,15 @@ export const createEnrollmentPurchaseService = async (
   /// Free courses need no coupon; ignore coupon input so a coupon is never
   /// consumed or shown on a zero-price course order.
   if (couponCode && courseSellingPaise > 0) {
-    const coupon = await PaymentRepository.findCouponByCode(couponCode);
-    if (!coupon || !coupon.isActive) {
-      throw new AppHttpError(400, "Invalid or inactive coupon code");
-    }
-    if (coupon.courseId && coupon.courseId !== course.id) {
-      throw new AppHttpError(
-        400,
-        "This coupon is not valid for the selected course"
-      );
-    }
-    if (coupon.startsAt && coupon.startsAt > now) {
-      throw new AppHttpError(400, "This coupon is not active yet");
-    }
-    if (coupon.expiresAt && coupon.expiresAt <= now) {
-      throw new AppHttpError(400, "This coupon has expired");
-    }
-    if (coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses) {
-      throw new AppHttpError(400, "This coupon has reached its usage limit");
-    }
-    const minOrderAmountPaise = Math.max(
-      0,
-      Math.floor(Number(coupon.minOrderAmountPaise) || 0)
-    );
-    if (courseSellingPaise < minOrderAmountPaise) {
-      throw new AppHttpError(
-        400,
-        `Minimum order amount of INR ${paiseToInr(minOrderAmountPaise)} required for this coupon`
-      );
-    }
-
-    if (
-      !Number.isFinite(coupon.discountValue) ||
-      coupon.discountValue <= 0
-    ) {
-      throw new AppHttpError(400, "Invalid coupon configuration");
-    }
-
-    if (coupon.discountType === "PERCENTAGE") {
-      const percentage = Math.min(100, coupon.discountValue);
-      couponDiscountPaise = Math.floor(
-        (courseSellingPaise * percentage) / 100
-      );
-      if (
-        coupon.maxDiscountPaise !== null &&
-        coupon.maxDiscountPaise !== undefined &&
-        Number.isFinite(coupon.maxDiscountPaise) &&
-        coupon.maxDiscountPaise >= 0 &&
-        couponDiscountPaise > coupon.maxDiscountPaise
-      ) {
-        couponDiscountPaise = Math.floor(coupon.maxDiscountPaise);
-      }
-    } else {
-      couponDiscountPaise = Math.floor(coupon.discountValue);
-    }
-
-    couponDiscountPaise = Math.min(
+    const couponPricing = await resolveCouponPricing({
+      couponCode,
+      courseId: course.id,
       courseSellingPaise,
-      Math.max(0, couponDiscountPaise)
-    );
-    appliedCouponId = coupon.id;
-    appliedCouponCode = coupon.code;
+      now,
+    });
+    appliedCouponId = couponPricing.couponId;
+    appliedCouponCode = couponPricing.couponCode;
+    couponDiscountPaise = couponPricing.discountPaise;
   }
 
   const finalAmountPaise = Math.max(0, courseSellingPaise - couponDiscountPaise);
@@ -275,6 +229,81 @@ export const createEnrollmentPurchaseService = async (
       receipt: null,
       enrollment: null,
       gatewayCheckout: gatewayOrder.checkoutPayload,
+    },
+  };
+};
+
+export const validateCouponService = async (
+  authId: string,
+  input: ValidateCouponInput
+) => {
+  if (!isUuid(input.courseId)) {
+    throw new AppHttpError(400, "Invalid courseId");
+  }
+
+  const couponCode = normalizePaymentText(
+    input.couponCode,
+    "couponCode",
+    50,
+    true
+  )!;
+  await resolveUserRecord(authId);
+
+  const course = await CourseRepository.findCourseByIdOrSlug(input.courseId);
+  if (!course || course.status !== "PUBLISHED") {
+    throw new AppHttpError(404, "Course not found or not available for purchase");
+  }
+
+  const courseSellingPaise = course.isFree
+    ? 0
+    : Math.max(0, Math.floor(Number(course.pricePaise) || 0));
+  if (courseSellingPaise <= 0) {
+    throw new AppHttpError(
+      400,
+      "Coupons are not applicable to free courses"
+    );
+  }
+
+  const baseAmountPaise = Math.max(
+    0,
+    Math.floor(Number(course.originalPricePaise) || 0),
+    courseSellingPaise
+  );
+  const courseDiscountPaise = Math.max(0, baseAmountPaise - courseSellingPaise);
+  const now = new Date();
+
+  const resolved = await resolveCouponPricing({
+    couponCode,
+    courseId: course.id,
+    courseSellingPaise,
+    now,
+  });
+  const finalAmountPaise = Math.max(0, courseSellingPaise - resolved.discountPaise);
+  const coupon = resolved.coupon;
+
+  return {
+    valid: true,
+    courseId: course.id,
+    couponCode: resolved.couponCode,
+    description: coupon.description,
+    discountType: coupon.discountType,
+    discountValue:
+      coupon.discountType === "FIXED"
+        ? paiseToInr(coupon.discountValue)
+        : coupon.discountValue,
+    maxDiscount:
+      coupon.maxDiscountPaise === null
+        ? null
+        : paiseToInr(coupon.maxDiscountPaise),
+    minOrderAmount: paiseToInr(coupon.minOrderAmountPaise),
+    startsAt: coupon.startsAt,
+    expiresAt: coupon.expiresAt,
+    pricing: {
+      originalAmount: paiseToInr(baseAmountPaise),
+      courseDiscountAmount: paiseToInr(courseDiscountPaise),
+      couponDiscountAmount: paiseToInr(resolved.discountPaise),
+      finalAmount: paiseToInr(finalAmountPaise),
+      currency: (course.currency || "INR").trim().toUpperCase() || "INR",
     },
   };
 };

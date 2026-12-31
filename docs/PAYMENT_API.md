@@ -136,6 +136,68 @@ Razorpay `gatewayCheckout`:
 
 For Razorpay Checkout, initialize with `key` and `order_id = razorpayOrderId` (or `providerOrderId`). The `providerOrderId` stored on the payment order is the Razorpay order id (`order_...`); for Cashfree it is the merchant order number (`ORD-...`).
 
+### `POST /coupons/validate` (Bearer auth required)
+
+Checks a coupon before checkout without creating an order or incrementing coupon usage.
+
+Body:
+
+```json
+{
+  "courseId": "uuid",
+  "couponCode": "CLASS6SAVE10"
+}
+```
+
+The endpoint uses the same coupon validation and pricing rules as `POST /purchase`:
+
+- Coupon must exist (non-deleted), be active, apply to the selected course (global or same `courseId`), be within `startsAt`/`expiresAt`, and have remaining uses (`usedCount < maxUses`).
+- Course price (after course discount) must meet `minOrderAmount`.
+- Course must be `PUBLISHED`; free courses return `400 "Coupons are not applicable to free courses"`.
+- Coupon codes are trimmed and matched case-insensitively.
+
+Success (`200`):
+
+```json
+{
+  "success": true,
+  "code": 200,
+  "msg": "Coupon is valid",
+  "data": {
+    "valid": true,
+    "courseId": "uuid",
+    "couponCode": "CLASS6SAVE10",
+    "description": "Get 10% discount on Class 6 Complete Learning Program.",
+    "discountType": "PERCENTAGE",
+    "discountValue": 10,
+    "maxDiscount": 300,
+    "minOrderAmount": 999,
+    "startsAt": "2026-12-28T00:00:00.000Z",
+    "expiresAt": "2027-12-28T23:59:59.000Z",
+    "pricing": {
+      "originalAmount": 2999,
+      "courseDiscountAmount": 1500,
+      "couponDiscountAmount": 149.9,
+      "finalAmount": 1349.1,
+      "currency": "INR"
+    }
+  }
+}
+```
+
+Invalid cases return `400` with `success: false` and one of:
+
+- `Invalid or inactive coupon code` (missing, deleted or inactive)
+- `This coupon has expired`
+- `This coupon is not active yet`
+- `This coupon is not valid for the selected course`
+- `This coupon has reached its usage limit`
+- `Minimum order amount of INR <amount> required for this coupon`
+- `Invalid coupon configuration`
+- `Coupons are not applicable to free courses`
+
+Missing/invalid user auth returns `401`; malformed body returns `422`.
+
 ### `POST /verify` (Bearer auth required) — read-only status check
 
 Body:

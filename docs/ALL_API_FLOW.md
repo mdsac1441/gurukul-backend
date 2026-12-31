@@ -666,6 +666,11 @@ Stored provider values on orders: `cashfree`, `razorpay`, `free_checkout`, `unco
 2. POST /api/v1/auth/login/email                     [public]
           └─ get user accessToken (or signup → verify email)
 
+2a. (Optional) POST /api/v1/payment/coupons/validate [Bearer user]
+          Body: { courseId, couponCode }
+          └─ verifies coupon exists/active/not expired/applicable and returns
+             pricing breakdown without creating an order or consuming a use
+
 3. POST /api/v1/payment/purchase                     [Bearer user]
           Body: { courseId, paymentMethod, couponCode? }
           (server automatically selects the course's default medium)
@@ -771,6 +776,7 @@ Gateway checkout payload key fields:
 
 | Method & full path | Auth | Input | What it does | Result → next effect |
 | --- | --- | --- | --- | --- |
+| `POST /api/v1/payment/coupons/validate` | User access Bearer | `{ courseId, couponCode }` | Validates coupon existence, active state, course applicability, start/expiry window, usage limit, minimum order amount and returns calculated discount/final price. Never consumes a use or creates an order. Same rules as purchase. | `200` `{ valid:true, couponCode, discountType, discountValue, maxDiscount, minOrderAmount, startsAt, expiresAt, pricing:{ originalAmount, courseDiscountAmount, couponDiscountAmount, finalAmount, currency } }`; `400` invalid/inactive/expired/not-started/wrong-course/usage-limit/min-order/free-course; `401` auth; `422` body validation. Next: optionally show discount, then purchase with same `couponCode`. |
 | `POST /api/v1/payment/purchase` | User access Bearer | `{ courseId, paymentMethod, couponCode? }` | Computes pricing server-side with course default medium, validates course/coupon/enrollment; free/full discount finalizes immediately; paid creates provider order in `PENDING` without enrollment. Legacy `paymentVerification` is not accepted. | `201` free success with order+receipt+enrollment; `202` paid PENDING + gatewayCheckout; `502` gateway init failure. Next: gateway checkout → signed webhook → verify/status. |
 | `POST /api/v1/payment/verify` | User access Bearer | `{ orderNumber, providerOrderId? }` (legacy `providerPaymentId?`, `providerSignature?` accepted but ignored) | Read-only check of own order's webhook-confirmed status; never calls gateway or mutates order/enrollment. Validates stored `providerOrderId` mismatch (`400`). | `200` already SUCCESS + receipt + enrollment; `202` awaiting signed webhook; `402` FAILED/REFUNDED/CANCELLED. Next: poll status or access course on 200. |
 | `GET /api/v1/payment/orders/:orderNumber/status` | User access Bearer | Path order number. | Returns authenticated user's own order details, receipt (if SUCCESS) and active enrollment (if SUCCESS). | `200 { order, receipt, enrollment }`; `404` if missing/not owned. Next: if SUCCESS open course; if PENDING wait for webhook. |
@@ -1410,8 +1416,9 @@ Do not rely on those routes until they are implemented and mounted.
 - `PATCH /api/v1/course/materials/:materialId/completion`
 - `PATCH /api/v1/course/lectures/:lectureId/progress`
 
-### Payment user + webhook (4)
+### Payment user + webhook (5)
 
+- `POST /api/v1/payment/coupons/validate`
 - `POST /api/v1/payment/purchase`
 - `POST /api/v1/payment/verify`
 - `GET /api/v1/payment/orders/:orderNumber/status`

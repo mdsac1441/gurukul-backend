@@ -32,16 +32,23 @@ export const verifyCoursePaymentBodySchema = t.Object({
   providerSignature: t.Optional(t.String({ maxLength: 255 })),
 });
 
+export const validateCouponBodySchema = t.Object({
+  courseId: uuidString(),
+  couponCode: t.String({ minLength: 1, maxLength: 50 }),
+});
+
 export const paymentOrderStatusParamsSchema = t.Object({
   orderNumber: t.String({ minLength: 1, maxLength: 64 }),
 });
 
 export type PurchaseCourseBody = typeof purchaseCourseBodySchema.static;
+export type ValidateCouponBody = typeof validateCouponBodySchema.static;
 export type VerifyCoursePaymentBody =
   typeof verifyCoursePaymentBodySchema.static;
 
 export const paymentModelType = new Elysia().model({
   "payment.purchase.body": purchaseCourseBodySchema,
+  "payment.coupon.validate.body": validateCouponBodySchema,
   "payment.verify.body": verifyCoursePaymentBodySchema,
   "payment.orderStatus.params": paymentOrderStatusParamsSchema,
 });
