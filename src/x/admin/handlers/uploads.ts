@@ -19,12 +19,14 @@ const xAdminUploadHandlers = new Elysia()
   .post(
     "/uploads/image",
     async ({ body, set, request }) => {
-      const { file, folder } = body as AdminImageUploadBody;
+      const { file, folder, id } = body;
 
       try {
         const data = await uploadImageService({
           file,
           folder,
+          fileName: file.name,
+          id,
           baseUrl: getPublicBaseUrl(request),
         });
         set.status = 201;

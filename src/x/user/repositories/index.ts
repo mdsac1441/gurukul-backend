@@ -111,4 +111,15 @@ export default class UserRepository {
 
         return { rows, total: count ?? 0 };
     }
+
+    static async updateProfilePicture(userId: string, data: { avatar: string }) {
+        try {
+            const [newUser] = await DBClient.update(users).set({
+                avatar: data.avatar
+            }).where(eq(users.id, userId)).returning();
+            return newUser;
+        } catch (error) {
+            throw new Error("Failed to update user profile picture");
+        }
+    }
 }

@@ -9,6 +9,7 @@ export const adminImageUploadBodySchema = t.Object({
   file: t.File({
     maxSize: `${getMaxImageMb()}m`,
   }),
+  id: t.String(),
   folder: t.Optional(
     t.Union([
       t.Literal(IMAGE_UPLOAD_FOLDERS[0]),
@@ -22,6 +23,7 @@ export const adminImageUploadBodySchema = t.Object({
 
 export type AdminImageUploadBody = {
   file: File;
+  id: string;
   folder?: ImageUploadFolder;
 };
 

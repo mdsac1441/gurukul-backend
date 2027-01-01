@@ -8,7 +8,7 @@ import {
   getImageStorageMode,
   prepareImageUpload,
   StorageError,
-  uploadPreparedImageToR2,
+  uploadPreparedImageToS3,
   type ImageUploadFolder,
   type UploadedImage,
 } from "../../../libs/storage";
@@ -41,21 +41,25 @@ export const getPublicBaseUrl = (request: Request): string => {
 
 export const uploadImageService = async ({
   file,
+  fileName,
+  id,
   folder = "banners",
   baseUrl,
 }: {
   file: File | Blob;
+  fileName: string;
+  id: string;
   folder?: ImageUploadFolder;
   baseUrl: string;
 }): Promise<UploadedImage> => {
-  const prepared = await prepareImageUpload({ file, folder });
+  const prepared = await prepareImageUpload({ file, folder, fileName, id });
   const mode = getImageStorageMode();
 
-  if (mode === "r2") {
-    return uploadPreparedImageToR2(prepared);
+  if (mode === "s3") {
+    return uploadPreparedImageToS3(prepared);
   }
 
-  const key = buildImageKey(prepared.folder, prepared.extension);
+  const key = buildImageKey(prepared.folder, prepared.fileName, prepared.id);
   const bytes = Buffer.from(await prepared.file.arrayBuffer());
 
   try {
@@ -78,8 +82,7 @@ export const uploadImageService = async ({
   } catch (error) {
     throw new StorageError(
       500,
-      `Failed to save image to database: ${
-        error instanceof Error ? error.message : "Unknown error"
+      `Failed to save image to database: ${error instanceof Error ? error.message : "Unknown error"
       }`
     );
   }

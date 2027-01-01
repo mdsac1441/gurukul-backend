@@ -16,8 +16,8 @@ export const IMAGE_MIME_TYPES = Object.keys(
 export const IMAGE_UPLOAD_FOLDERS = [
   "banners",
   "thumbnails",
-  "avatars",
-  "icons",
+  "users",
+  "courses",
   "misc",
 ] as const;
 
@@ -84,7 +84,7 @@ export class StorageError extends Error {
 }
 
 export const getMaxImageMb = (): number => {
-  const configured = Number(process.env.R2_MAX_IMAGE_MB);
+  const configured = Number(process.env.S3_MAX_IMAGE_MB);
   return Number.isFinite(configured) && configured > 0
     ? configured
     : DEFAULT_MAX_IMAGE_MB;
@@ -98,106 +98,107 @@ const readEnv = (key: string): string => {
   return typeof value === "string" ? value.trim() : "";
 };
 
-interface R2Settings {
+interface S3Settings {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
-  accountId: string;
+  // accountId: string;
   configuredEndpoint: string;
-  publicUrl: string;
+  // publicUrl: string;
 }
 
-export interface R2StorageConfig {
+export interface S3StorageConfig {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
   endpoint: string;
-  publicUrl: string;
+  // publicUrl: string;
 }
 
-const readR2Settings = (): R2Settings => ({
-  accessKeyId: readEnv("R2_ACCESS_KEY_ID") || readEnv("S3_ACCESS_KEY_ID"),
+const readS3Settings = (): S3Settings => ({
+  accessKeyId: readEnv("S3_ACCESS_KEY_ID"),
   secretAccessKey:
-    readEnv("R2_SECRET_ACCESS_KEY") || readEnv("S3_SECRET_ACCESS_KEY"),
-  bucket: readEnv("R2_BUCKET") || readEnv("S3_BUCKET"),
-  accountId: readEnv("R2_ACCOUNT_ID"),
-  configuredEndpoint: readEnv("R2_ENDPOINT") || readEnv("S3_ENDPOINT"),
-  publicUrl: readEnv("R2_PUBLIC_URL") || readEnv("S3_PUBLIC_URL"),
+    readEnv("S3_SECRET_ACCESS_KEY"),
+  bucket: readEnv("S3_BUCKET"),
+  configuredEndpoint: readEnv("S3_ENDPOINT")
 });
 
-// R2_PUBLIC_URL alone should not prevent the database fallback, because the
-// upload credentials/bucket/endpoint are the fields that enable R2 storage.
-const hasAnyR2Setting = (settings: R2Settings): boolean =>
+// S3_PUBLIC_URL alone should not prevent the database fallback, because the
+// upload credentials/bucket/endpoint are the fields that enable S3 storage.
+const hasAnyS3Setting = (settings: S3Settings): boolean =>
   Boolean(
     settings.accessKeyId ||
-      settings.secretAccessKey ||
-      settings.bucket ||
-      settings.accountId ||
-      settings.configuredEndpoint
+    settings.secretAccessKey ||
+    settings.bucket ||
+    // settings.accountId ||
+    settings.configuredEndpoint
   );
 
-const resolveR2StorageConfig = (): R2StorageConfig => {
-  const settings = readR2Settings();
+const resolveS3StorageConfig = (): S3StorageConfig => {
+  const settings = readS3Settings();
   const endpoint =
-    settings.configuredEndpoint ||
-    (settings.accountId
-      ? `https://${settings.accountId}.r2.cloudflarestorage.com`
-      : "");
+    settings.configuredEndpoint
+  // (settings.accountId
+  //   ? `https://${settings.accountId}.s3.cloudflarestorage.com`
+  //   : "");
 
   const missing: string[] = [];
-  if (!settings.accessKeyId) missing.push("R2_ACCESS_KEY_ID");
-  if (!settings.secretAccessKey) missing.push("R2_SECRET_ACCESS_KEY");
-  if (!settings.bucket) missing.push("R2_BUCKET");
-  if (!endpoint) missing.push("R2_ACCOUNT_ID or R2_ENDPOINT");
-  if (!settings.publicUrl) missing.push("R2_PUBLIC_URL");
+  if (!settings.accessKeyId) missing.push("S3_ACCESS_KEY_ID");
+  if (!settings.secretAccessKey) missing.push("S3_SECRET_ACCESS_KEY");
+  if (!settings.bucket) missing.push("S3_BUCKET");
+  if (!endpoint) missing.push("S3_ENDPOINT");
+  // if (!settings.publicUrl) missing.push("S3_PUBLIC_URL");
 
   if (missing.length > 0) {
     throw new StorageError(
       503,
-      `R2 storage is partially configured (missing: ${missing.join(", ")})`
+      `S3 storage is partially configured (missing: ${missing.join(", ")})`
     );
   }
 
   try {
     new URL(endpoint);
   } catch {
-    throw new StorageError(500, "R2 endpoint must be a valid URL");
+    throw new StorageError(500, "S3 endpoint must be a valid URL");
   }
 
-  try {
-    new URL(settings.publicUrl);
-  } catch {
-    throw new StorageError(500, "R2_PUBLIC_URL must be a valid URL");
-  }
+  // try {
+  //   new URL(settings.publicUrl);
+  // } catch {
+  //   throw new StorageError(500, "S3_PUBLIC_URL must be a valid URL");
+  // }
 
   return {
     accessKeyId: settings.accessKeyId,
     secretAccessKey: settings.secretAccessKey,
     bucket: settings.bucket,
     endpoint: endpoint.replace(/\/+$/, ""),
-    publicUrl: settings.publicUrl.replace(/\/+$/, ""),
+    // publicUrl: settings.publicUrl.replace(/\/+$/, ""),
   };
 };
 
-export type ImageStorageMode = "r2" | "database";
+export type ImageStorageMode = "s3" | "database";
 
 export const getImageStorageMode = (): ImageStorageMode => {
-  const settings = readR2Settings();
-  if (!hasAnyR2Setting(settings)) return "database";
-  resolveR2StorageConfig();
-  return "r2";
+  const settings = readS3Settings();
+  if (!hasAnyS3Setting(settings)) return "database";
+  resolveS3StorageConfig();
+  return "s3";
 };
 
 export interface UploadImageInput {
   file: File | Blob;
   folder?: ImageUploadFolder;
+  fileName: string;
+  id: string;
 }
 
 export interface PreparedImage {
   file: File | Blob;
   folder: ImageUploadFolder;
   contentType: ImageMimeType;
-  extension: string;
+  fileName: string;
+  id: string;
 }
 
 export interface UploadedImage {
@@ -210,6 +211,8 @@ export interface UploadedImage {
 
 export const prepareImageUpload = async ({
   file,
+  fileName,
+  id,
   folder = "banners",
 }: UploadImageInput): Promise<PreparedImage> => {
   if (!(file instanceof Blob)) {
@@ -257,24 +260,23 @@ export const prepareImageUpload = async ({
     );
   }
 
-  return { file, folder, contentType, extension };
+  return { file, folder, contentType, fileName, id };
 };
 
 export const buildImageKey = (
-  folder: ImageUploadFolder,
-  extension: string
+  folder: string,
+  fileName: string,
+  id: string
 ): string => {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-  return `${folder}/${year}/${month}/${crypto.randomUUID()}.${extension}`;
+  return `${folder}/${id}-${fileName}`;
 };
 
-export const uploadPreparedImageToR2 = async (
+
+export const uploadPreparedImageToS3 = async (
   prepared: PreparedImage
 ): Promise<UploadedImage> => {
-  const config = resolveR2StorageConfig();
-  const key = buildImageKey(prepared.folder, prepared.extension);
+  const config = resolveS3StorageConfig();
+  const key = buildImageKey(prepared.folder, prepared.fileName, prepared.id);
 
   const client = new S3Client({
     accessKeyId: config.accessKeyId,
@@ -309,8 +311,7 @@ export const uploadPreparedImageToR2 = async (
     }
     throw new StorageError(
       502,
-      `Failed to upload image to R2: ${
-        error instanceof Error ? error.message : "Unknown error"
+      `Failed to upload image to S3: ${error instanceof Error ? error.message : "Unknown error"
       }`
     );
   } finally {
@@ -319,16 +320,16 @@ export const uploadPreparedImageToR2 = async (
 
   return {
     key,
-    url: `${config.publicUrl}/${key}`,
+    url: s3File.presign(),
     contentType: prepared.contentType,
     size: prepared.file.size,
-    storage: "r2",
+    storage: "s3",
   };
 };
 
-export const uploadImageToR2 = async (
+export const uploadImageToS3 = async (
   input: UploadImageInput
 ): Promise<UploadedImage> => {
   const prepared = await prepareImageUpload(input);
-  return uploadPreparedImageToR2(prepared);
+  return uploadPreparedImageToS3(prepared);
 };
