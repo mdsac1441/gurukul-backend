@@ -96,6 +96,21 @@ export default class CourseAdminRepository {
     return course ?? null;
   }
 
+  static async updateCourseThumbnail(
+    courseId: string,
+    data: { thumbnailUrl: string }
+  ) {
+    try {
+      const [course] = await DBClient.update(courses)
+        .set({ thumbnailUrl: data.thumbnailUrl, updatedAt: new Date() })
+        .where(and(eq(courses.id, courseId), isNull(courses.deletedAt)))
+        .returning();
+      return course ?? null;
+    } catch (error) {
+      throw new Error("Failed to update course thumbnail");
+    }
+  }
+
   static async softDeleteCourse(courseId: string) {
     const now = new Date();
     const [course] = await DBClient.update(courses)

@@ -12,6 +12,7 @@ import {
   type ImageUploadFolder,
   type UploadedImage,
 } from "../../../libs/storage";
+import CourseAdminRepository from "../../course/admin/repositories";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -55,37 +56,53 @@ export const uploadImageService = async ({
   const prepared = await prepareImageUpload({ file, folder, fileName, id });
   const mode = getImageStorageMode();
 
+  let uploaded: UploadedImage;
+
   if (mode === "s3") {
-    return uploadPreparedImageToS3(prepared);
-  }
+    uploaded = await uploadPreparedImageToS3(prepared);
+  } else {
+    const key = buildImageKey(prepared.folder, prepared.fileName, prepared.id);
+    const bytes = Buffer.from(await prepared.file.arrayBuffer());
 
-  const key = buildImageKey(prepared.folder, prepared.fileName, prepared.id);
-  const bytes = Buffer.from(await prepared.file.arrayBuffer());
+    try {
+      const [saved] = await DBClient.insert(storedImages)
+        .values({
+          key,
+          contentType: prepared.contentType,
+          size: bytes.byteLength,
+          data: bytes,
+        })
+        .returning({ id: storedImages.id });
 
-  try {
-    const [saved] = await DBClient.insert(storedImages)
-      .values({
+      uploaded = {
         key,
+        url: `${baseUrl}/api/v1/uploads/images/${saved.id}`,
         contentType: prepared.contentType,
         size: bytes.byteLength,
-        data: bytes,
-      })
-      .returning({ id: storedImages.id });
-
-    return {
-      key,
-      url: `${baseUrl}/api/v1/uploads/images/${saved.id}`,
-      contentType: prepared.contentType,
-      size: bytes.byteLength,
-      storage: "database",
-    };
-  } catch (error) {
-    throw new StorageError(
-      500,
-      `Failed to save image to database: ${error instanceof Error ? error.message : "Unknown error"
-      }`
-    );
+        storage: "database",
+      };
+    } catch (error) {
+      throw new StorageError(
+        500,
+        `Failed to save image to database: ${error instanceof Error ? error.message : "Unknown error"
+        }`
+      );
+    }
   }
+
+  if (
+    prepared.folder === "courses" ||
+    prepared.folder === "thumbnails"
+  ) {
+    const course = await CourseAdminRepository.updateCourseThumbnail(id, {
+      thumbnailUrl: uploaded.url,
+    });
+    if (!course) {
+      throw new StorageError(404, "Course not found");
+    }
+  }
+
+  return uploaded;
 };
 
 export const getStoredImageService = async (imageId: string) => {
